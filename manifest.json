@@ -3,6 +3,13 @@
   "name": "NudgeThrough",
   "version": "0.1.0",
   "description": "Context-aware browser usage analytics and focus companion.",
+  "permissions": [
+    "tabs"
+  ],
+  "background": {
+    "service_worker": "background/service-worker.js",
+    "type": "module"
+  },
   "action": {
     "default_title": "NudgeThrough",
     "default_popup": "popup/popup.html"
