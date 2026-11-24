@@ -19,36 +19,41 @@
       </div>
       <div class="status-badge">
         <span class="status-dot"></span>
-        <span class="status-text">Ready</span>
+        <span class="status-text">Tracking</span>
       </div>
     </header>
 
-    <!-- Main Content Area -->
-    <main class="content">
-      <div class="welcome-card">
-        <div class="card-icon">🎯</div>
-        <h2 class="card-title">Tracking Initialized</h2>
-        <p class="card-description">
-          Milestone 1 is live! NudgeThrough is loaded and ready for activity tracking.
-        </p>
+    <!-- Hero Stat: Total Browsing Today -->
+    <section class="hero-card">
+      <span class="hero-label">Today's Active Browsing</span>
+      <div class="hero-value" id="total-time">0s</div>
+      <span class="hero-subtext" id="today-date">Today</span>
+    </section>
+
+    <!-- Websites Leaderboard -->
+    <section class="section">
+      <div class="section-header">
+        <h2 class="section-title">Websites Visited</h2>
+        <span class="site-count" id="site-count">0 sites</span>
       </div>
 
-      <div class="stats-preview">
-        <div class="preview-item">
-          <span class="preview-label">Active Engine</span>
-          <span class="preview-value">Manifest V3</span>
-        </div>
-        <div class="preview-item">
-          <span class="preview-label">Environment</span>
-          <span class="preview-value">Local Sandbox</span>
-        </div>
+      <!-- Empty State -->
+      <div class="empty-state" id="empty-state">
+        <div class="empty-icon">⏳</div>
+        <p class="empty-text">No browsing activity recorded today.</p>
+        <span class="empty-sub">Switch tabs to start tracking!</span>
       </div>
-    </main>
 
-    <!-- Footer Section -->
+      <!-- Dynamic Usage List -->
+      <div class="usage-list" id="usage-list"></div>
+    </section>
+
+    <!-- Footer -->
     <footer class="footer">
       <span class="footer-note">🔒 100% Local & Private</span>
     </footer>
   </div>
+
+  <script type="module" src="popup.js"></script>
 </body>
 </html>
