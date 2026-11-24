@@ -1,8 +1,8 @@
 import { extractDomain } from '../utils/url-parser.js';
-import { transitionToDomain, pauseTracking } from './tracker.js';
-import { recordDomainUsage } from './storage.js';
+import { transitionToDomain, pauseTracking, flushCurrentSession, getCurrentSession } from './tracker.js';
+import { recordDomainUsage, getTodayUsage } from './storage.js';
 
-console.log('[NudgeThrough] Background service worker initialized with Persistence Layer.');
+console.log('[NudgeThrough] Background service worker initialized with Real-Time Sync.');
 
 /**
  * Handle Tab Activation (User clicks on a different tab in the current window)
@@ -27,7 +27,6 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
 
 /**
  * Handle Window Focus Changes
- * (User switches to another Chrome window, or clicks away from Chrome entirely)
  */
 chrome.windows.onFocusChanged.addListener(async (windowId) => {
   if (windowId === chrome.windows.WINDOW_ID_NONE) {
@@ -46,6 +45,40 @@ chrome.windows.onFocusChanged.addListener(async (windowId) => {
     } catch (error) {
       console.error('[NudgeThrough] Error on window focus change:', error);
     }
+  }
+});
+
+/**
+ * Message Passing Listener for Live UI Sync (Milestone 6)
+ * Allows popup.js to fetch 100% up-to-the-second live stats including in-flight seconds
+ */
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message.type === 'GET_LIVE_USAGE') {
+    (async () => {
+      try {
+        // 1. Flush any in-flight seconds from memory to disk
+        const inFlight = flushCurrentSession();
+        if (inFlight) {
+          await recordDomainUsage(inFlight.domain, inFlight.durationSeconds);
+        }
+
+        // 2. Fetch fresh today usage from storage
+        const todayUsage = await getTodayUsage();
+        const current = getCurrentSession();
+
+        sendResponse({
+          success: true,
+          todayUsage,
+          activeDomain: current ? current.domain : null
+        });
+      } catch (error) {
+        console.error('[NudgeThrough] Error handling GET_LIVE_USAGE:', error);
+        sendResponse({ success: false, error: error.message });
+      }
+    })();
+
+    // Required by Chrome to keep message channel open for asynchronous sendResponse
+    return true;
   }
 });
 

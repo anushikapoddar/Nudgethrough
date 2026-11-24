@@ -59,6 +59,33 @@ export function transitionToDomain(newDomain) {
 }
 
 /**
+ * Flushes elapsed in-flight time for the active session without ending it.
+ * Resets startTime to now so seconds are never double-counted.
+ * 
+ * @returns {{ domain: string, durationSeconds: number } | null}
+ */
+export function flushCurrentSession() {
+  if (!currentSession || !currentSession.domain) {
+    return null;
+  }
+
+  const now = Date.now();
+  const elapsedMs = now - currentSession.startTime;
+  const durationSeconds = Math.round(elapsedMs / 1000);
+
+  if (durationSeconds >= 1) {
+    const flushed = {
+      domain: currentSession.domain,
+      durationSeconds
+    };
+    currentSession.startTime = now;
+    return flushed;
+  }
+
+  return null;
+}
+
+/**
  * Explicitly pause tracking (e.g. Chrome minimized or window blurred)
  */
 export function pauseTracking() {

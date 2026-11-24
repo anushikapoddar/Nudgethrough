@@ -1,14 +1,27 @@
 /**
- * Popup UI Logic for NudgeThrough.
- * Fetches today's usage from chrome.storage.local and renders dynamic stats.
+ * Popup UI Logic for NudgeThrough (Milestone 6: Real-Time Sync & Live Ticking).
+ * Communicates with the background worker to fetch live in-flight browsing time.
  */
 
+let refreshInterval = null;
+
 document.addEventListener('DOMContentLoaded', async () => {
-  await renderDashboard();
+  // Initial render immediately
+  await updateDashboard();
+
+  // Tick live every 1 second while popup is open
+  refreshInterval = setInterval(updateDashboard, 1000);
+});
+
+// Clean up timer when window unloads
+window.addEventListener('unload', () => {
+  if (refreshInterval) {
+    clearInterval(refreshInterval);
+  }
 });
 
 /**
- * Returns today's storage key in local YYYY-MM-DD format
+ * Returns today's storage key in local YYYY-MM-DD format (fallback)
  */
 function getTodayKey() {
   const now = new Date();
@@ -19,16 +32,16 @@ function getTodayKey() {
 }
 
 /**
- * Main render function
+ * Fetches latest data via Message Passing (or fallback to storage) and updates DOM
  */
-async function renderDashboard() {
+async function updateDashboard() {
   const totalTimeEl = document.getElementById('total-time');
   const todayDateEl = document.getElementById('today-date');
   const siteCountEl = document.getElementById('site-count');
   const usageListEl = document.getElementById('usage-list');
   const emptyStateEl = document.getElementById('empty-state');
 
-  // Set today's date formatted nicely
+  // Format today's date
   const today = new Date();
   todayDateEl.textContent = today.toLocaleDateString(undefined, {
     weekday: 'short',
@@ -36,17 +49,30 @@ async function renderDashboard() {
     day: 'numeric'
   });
 
-  const key = getTodayKey();
-  const result = await chrome.storage.local.get(key);
-  /** @type {Record<string, number>} */
-  const todayData = result[key] || {};
+  let todayData = {};
+  let activeDomain = null;
 
-  // Filter out internal chrome pages if there are web domains present
+  try {
+    // 1. Ask the background service worker for live in-flight data
+    const response = await chrome.runtime.sendMessage({ type: 'GET_LIVE_USAGE' });
+    if (response && response.success) {
+      todayData = response.todayUsage || {};
+      activeDomain = response.activeDomain || null;
+    } else {
+      throw new Error('Background response not successful');
+    }
+  } catch {
+    // Fallback: Read directly from chrome.storage.local
+    const key = getTodayKey();
+    const result = await chrome.storage.local.get(key);
+    todayData = result[key] || {};
+  }
+
+  // Filter out internal chrome pages
   const domainEntries = Object.entries(todayData).filter(([domain]) => {
     return !domain.startsWith('chrome://') && !domain.startsWith('chrome-extension://');
   });
 
-  // Calculate total seconds across all valid websites
   const totalSeconds = domainEntries.reduce((sum, [, seconds]) => sum + seconds, 0);
 
   // If no tracked web activity yet
@@ -62,29 +88,32 @@ async function renderDashboard() {
   emptyStateEl.style.display = 'none';
   usageListEl.style.display = 'flex';
 
-  // Update total header and count
+  // Update hero total & site count
   totalTimeEl.textContent = formatDuration(totalSeconds);
   siteCountEl.textContent = `${domainEntries.length} ${domainEntries.length === 1 ? 'site' : 'sites'}`;
 
   // Sort domains descending by time spent
   domainEntries.sort((a, b) => b[1] - a[1]);
 
-  // Clear existing items
+  // Render list
   usageListEl.innerHTML = '';
 
-  // Render each domain item
   domainEntries.forEach(([domain, seconds]) => {
     const percentage = totalSeconds > 0 ? Math.round((seconds / totalSeconds) * 100) : 0;
+    const isCurrentlyActive = domain === activeDomain;
 
     const item = document.createElement('div');
-    item.className = 'usage-item';
+    item.className = `usage-item ${isCurrentlyActive ? 'is-active' : ''}`;
     item.innerHTML = `
       <div class="item-top">
-        <span class="item-domain" title="${escapeHtml(domain)}">${escapeHtml(domain)}</span>
-        <span class="item-time">${formatDuration(seconds)}</span>
+        <div class="item-left">
+          <span class="item-domain" title="${escapeHtml(domain)}">${escapeHtml(domain)}</span>
+          ${isCurrentlyActive ? '<span class="active-badge">Active</span>' : ''}
+        </div>
+        <span class="item-time ${isCurrentlyActive ? 'active-timer' : ''}">${formatDuration(seconds)}</span>
       </div>
       <div class="progress-track">
-        <div class="progress-fill" style="width: ${percentage}%"></div>
+        <div class="progress-fill ${isCurrentlyActive ? 'active-fill' : ''}" style="width: ${percentage}%"></div>
       </div>
     `;
 
@@ -106,7 +135,7 @@ function formatDuration(totalSeconds) {
   const seconds = totalSeconds % 60;
 
   if (hours > 0) {
-    return `${hours}h ${minutes}m`;
+    return `${hours}h ${minutes}m ${seconds}s`;
   }
   return `${minutes}m ${seconds}s`;
 }
