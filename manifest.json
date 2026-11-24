@@ -4,7 +4,8 @@
   "version": "0.1.0",
   "description": "Context-aware browser usage analytics and focus companion.",
   "permissions": [
-    "tabs"
+    "tabs",
+    "storage"
   ],
   "background": {
     "service_worker": "background/service-worker.js",

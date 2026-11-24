@@ -1,7 +1,8 @@
 import { extractDomain } from '../utils/url-parser.js';
 import { transitionToDomain, pauseTracking } from './tracker.js';
+import { recordDomainUsage } from './storage.js';
 
-console.log('[NudgeThrough] Background service worker initialized with Time Tracking Engine.');
+console.log('[NudgeThrough] Background service worker initialized with Persistence Layer.');
 
 /**
  * Handle Tab Activation (User clicks on a different tab in the current window)
@@ -9,7 +10,7 @@ console.log('[NudgeThrough] Background service worker initialized with Time Trac
 chrome.tabs.onActivated.addListener(async (activeInfo) => {
   try {
     const tab = await chrome.tabs.get(activeInfo.tabId);
-    handleTab(tab);
+    await handleTab(tab);
   } catch (error) {
     console.error('[NudgeThrough] Error handling tab activation:', error);
   }
@@ -18,10 +19,9 @@ chrome.tabs.onActivated.addListener(async (activeInfo) => {
 /**
  * Handle URL Navigation within the active tab
  */
-chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-  // Only process if the tab is active in its window and its URL has finished changing
+chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
   if (tab.active && changeInfo.url) {
-    handleTab(tab);
+    await handleTab(tab);
   }
 });
 
@@ -31,16 +31,17 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
  */
 chrome.windows.onFocusChanged.addListener(async (windowId) => {
   if (windowId === chrome.windows.WINDOW_ID_NONE) {
-    // User left Chrome (switched to Slack, VS Code, Desktop, etc.)
     console.log('[NudgeThrough] 🪟 Chrome window lost focus (user left browser).');
-    pauseTracking();
+    const completedSession = pauseTracking();
+    if (completedSession) {
+      await recordDomainUsage(completedSession.domain, completedSession.durationSeconds);
+    }
   } else {
-    // User returned to a Chrome window -> find its currently active tab
     try {
       const [activeTab] = await chrome.tabs.query({ active: true, windowId });
       if (activeTab) {
         console.log('[NudgeThrough] 🪟 Chrome window gained focus.');
-        handleTab(activeTab);
+        await handleTab(activeTab);
       }
     } catch (error) {
       console.error('[NudgeThrough] Error on window focus change:', error);
@@ -49,15 +50,14 @@ chrome.windows.onFocusChanged.addListener(async (windowId) => {
 });
 
 /**
- * Process active tab and notify the tracker
+ * Process active tab, notify the tracker, and persist any completed session
  * @param {chrome.tabs.Tab} tab
  */
-function handleTab(tab) {
-  if (!tab || !tab.url) {
-    transitionToDomain(null);
-    return;
-  }
+async function handleTab(tab) {
+  const domain = tab && tab.url ? extractDomain(tab.url) : null;
+  const completedSession = transitionToDomain(domain);
 
-  const domain = extractDomain(tab.url);
-  transitionToDomain(domain);
+  if (completedSession) {
+    await recordDomainUsage(completedSession.domain, completedSession.durationSeconds);
+  }
 }
