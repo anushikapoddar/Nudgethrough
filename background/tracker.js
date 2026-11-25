@@ -86,6 +86,15 @@ export function flushCurrentSession() {
 }
 
 /**
+ * Resets in-flight session start timestamp to now (used when data is reset)
+ */
+export function resetCurrentSessionTimer() {
+  if (currentSession) {
+    currentSession.startTime = Date.now();
+  }
+}
+
+/**
  * Explicitly pause tracking (e.g. Chrome minimized or window blurred)
  */
 export function pauseTracking() {

@@ -61,6 +61,22 @@ export async function recordDomainUsage(domain, durationSeconds) {
 }
 
 /**
+ * Clears today's usage dictionary from storage (Milestone 8)
+ * @returns {Promise<boolean>}
+ */
+export async function clearTodayUsage() {
+  const key = getTodayKey();
+  try {
+    await chrome.storage.local.remove(key);
+    console.log(`[NudgeThrough] 🗑️ Cleared today's usage data (${key})`);
+    return true;
+  } catch (error) {
+    console.error('[NudgeThrough] Failed to clear today usage:', error);
+    return false;
+  }
+}
+
+/**
  * Helper to format seconds into readable text for logs
  * @param {number} totalSeconds 
  * @returns {string}

@@ -1,14 +1,14 @@
 import { extractDomain } from '../utils/url-parser.js';
-import { transitionToDomain, pauseTracking, flushCurrentSession, getCurrentSession } from './tracker.js';
-import { recordDomainUsage, getTodayUsage } from './storage.js';
+import { transitionToDomain, pauseTracking, flushCurrentSession, getCurrentSession, resetCurrentSessionTimer } from './tracker.js';
+import { recordDomainUsage, getTodayUsage, clearTodayUsage } from './storage.js';
 
-console.log('[NudgeThrough] Background service worker initialized with Idle Detection.');
+console.log('[NudgeThrough] Background service worker initialized with Favicon & Data Controls.');
 
-// 60 seconds is the minimum detection interval supported by Chrome
+// 60 seconds detection interval supported by Chrome
 chrome.idle.setDetectionInterval(60);
 
 /**
- * Handle Tab Activation (User clicks on a different tab in the current window)
+ * Handle Tab Activation
  */
 chrome.tabs.onActivated.addListener(async (activeInfo) => {
   try {
@@ -20,7 +20,7 @@ chrome.tabs.onActivated.addListener(async (activeInfo) => {
 });
 
 /**
- * Handle URL Navigation within the active tab
+ * Handle URL Navigation within active tab
  */
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
   if (tab.active && changeInfo.url) {
@@ -52,8 +52,7 @@ chrome.windows.onFocusChanged.addListener(async (windowId) => {
 });
 
 /**
- * Handle Idle State Changes (Milestone 7)
- * Automatically pauses tracking when user is inactive for >60s or locks screen
+ * Handle Idle State Changes
  */
 chrome.idle.onStateChanged.addListener(async (newState) => {
   console.log(`[NudgeThrough] 🕒 Idle state changed to: "${newState}"`);
@@ -78,9 +77,10 @@ chrome.idle.onStateChanged.addListener(async (newState) => {
 });
 
 /**
- * Message Passing Listener for Live UI Sync (Milestone 6)
+ * Message Passing Listener
  */
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  // Query live up-to-the-second data
   if (message.type === 'GET_LIVE_USAGE') {
     (async () => {
       try {
@@ -102,7 +102,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         sendResponse({ success: false, error: error.message });
       }
     })();
+    return true;
+  }
 
+  // Reset today's browsing data (Milestone 8)
+  if (message.type === 'RESET_TODAY') {
+    (async () => {
+      try {
+        await clearTodayUsage();
+        resetCurrentSessionTimer();
+        sendResponse({ success: true });
+      } catch (error) {
+        console.error('[NudgeThrough] Error resetting today data:', error);
+        sendResponse({ success: false, error: error.message });
+      }
+    })();
     return true;
   }
 });

@@ -1,11 +1,16 @@
 /**
- * Popup UI Logic for NudgeThrough (Milestone 6: Real-Time Sync & Live Ticking).
- * Communicates with the background worker to fetch live in-flight browsing time.
+ * Popup UI Logic for NudgeThrough (Milestone 8: Favicons & Data Controls).
  */
 
 let refreshInterval = null;
 
 document.addEventListener('DOMContentLoaded', async () => {
+  // Wire up the Reset Today button
+  const resetBtn = document.getElementById('reset-btn');
+  if (resetBtn) {
+    resetBtn.addEventListener('click', handleResetToday);
+  }
+
   // Initial render immediately
   await updateDashboard();
 
@@ -19,6 +24,23 @@ window.addEventListener('unload', () => {
     clearInterval(refreshInterval);
   }
 });
+
+/**
+ * Handle Reset Today's Data
+ */
+async function handleResetToday() {
+  const confirmed = confirm("Are you sure you want to reset today's browsing data?");
+  if (!confirmed) return;
+
+  try {
+    const response = await chrome.runtime.sendMessage({ type: 'RESET_TODAY' });
+    if (response && response.success) {
+      await updateDashboard();
+    }
+  } catch (error) {
+    console.error('[NudgeThrough] Failed to reset data:', error);
+  }
+}
 
 /**
  * Returns today's storage key in local YYYY-MM-DD format (fallback)
@@ -53,7 +75,7 @@ async function updateDashboard() {
   let activeDomain = null;
 
   try {
-    // 1. Ask the background service worker for live in-flight data
+    // Ask background service worker for live in-flight data
     const response = await chrome.runtime.sendMessage({ type: 'GET_LIVE_USAGE' });
     if (response && response.success) {
       todayData = response.todayUsage || {};
@@ -101,12 +123,14 @@ async function updateDashboard() {
   domainEntries.forEach(([domain, seconds]) => {
     const percentage = totalSeconds > 0 ? Math.round((seconds / totalSeconds) * 100) : 0;
     const isCurrentlyActive = domain === activeDomain;
+    const faviconUrl = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=32`;
 
     const item = document.createElement('div');
     item.className = `usage-item ${isCurrentlyActive ? 'is-active' : ''}`;
     item.innerHTML = `
       <div class="item-top">
         <div class="item-left">
+          <img class="site-favicon" src="${faviconUrl}" alt="" loading="lazy" onerror="this.style.display='none'">
           <span class="item-domain" title="${escapeHtml(domain)}">${escapeHtml(domain)}</span>
           ${isCurrentlyActive ? '<span class="active-badge">Active</span>' : ''}
         </div>
@@ -135,7 +159,7 @@ function formatDuration(totalSeconds) {
   const seconds = totalSeconds % 60;
 
   if (hours > 0) {
-    return `${hours}h ${minutes}m ${seconds}s`;
+    return `${hours}h ${minutes}m`;
   }
   return `${minutes}m ${seconds}s`;
 }

@@ -176,7 +176,7 @@ body::-webkit-scrollbar-thumb {
 /* Empty State */
 .empty-state {
   display: flex;
-  flex-direction: center;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
   padding: 24px 16px;
@@ -239,6 +239,15 @@ body::-webkit-scrollbar-thumb {
   overflow: hidden;
 }
 
+/* Favicon */
+.site-favicon {
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  flex-shrink: 0;
+  object-fit: contain;
+}
+
 .item-domain {
   font-size: 12px;
   font-weight: 600;
@@ -246,7 +255,7 @@ body::-webkit-scrollbar-thumb {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 170px;
+  max-width: 155px;
 }
 
 .active-badge {
@@ -292,14 +301,32 @@ body::-webkit-scrollbar-thumb {
   background: linear-gradient(90deg, #818cf8, #a78bfa);
 }
 
-/* Footer */
+/* Footer & Reset Button */
 .footer {
-  text-align: center;
-  padding-top: 6px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-top: 8px;
   border-top: 1px solid #21262d;
 }
 
 .footer-note {
   font-size: 10px;
   color: #7d8590;
+}
+
+.reset-btn {
+  background: none;
+  border: none;
+  font-size: 11px;
+  color: #7d8590;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 4px;
+  transition: all 0.15s ease;
+}
+
+.reset-btn:hover {
+  color: #f85149;
+  background-color: rgba(248, 81, 73, 0.1);
 }
