@@ -2,7 +2,10 @@ import { extractDomain } from '../utils/url-parser.js';
 import { transitionToDomain, pauseTracking, flushCurrentSession, getCurrentSession } from './tracker.js';
 import { recordDomainUsage, getTodayUsage } from './storage.js';
 
-console.log('[NudgeThrough] Background service worker initialized with Real-Time Sync.');
+console.log('[NudgeThrough] Background service worker initialized with Idle Detection.');
+
+// 60 seconds is the minimum detection interval supported by Chrome
+chrome.idle.setDetectionInterval(60);
 
 /**
  * Handle Tab Activation (User clicks on a different tab in the current window)
@@ -49,20 +52,43 @@ chrome.windows.onFocusChanged.addListener(async (windowId) => {
 });
 
 /**
+ * Handle Idle State Changes (Milestone 7)
+ * Automatically pauses tracking when user is inactive for >60s or locks screen
+ */
+chrome.idle.onStateChanged.addListener(async (newState) => {
+  console.log(`[NudgeThrough] 🕒 Idle state changed to: "${newState}"`);
+
+  if (newState === 'idle' || newState === 'locked') {
+    console.log('[NudgeThrough] 💤 User is idle or screen locked. Pausing tracking.');
+    const completedSession = pauseTracking();
+    if (completedSession) {
+      await recordDomainUsage(completedSession.domain, completedSession.durationSeconds);
+    }
+  } else if (newState === 'active') {
+    console.log('[NudgeThrough] ⚡️ User active again. Resuming tracking on current tab.');
+    try {
+      const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+      if (activeTab) {
+        await handleTab(activeTab);
+      }
+    } catch (error) {
+      console.error('[NudgeThrough] Error resuming tracking after idle:', error);
+    }
+  }
+});
+
+/**
  * Message Passing Listener for Live UI Sync (Milestone 6)
- * Allows popup.js to fetch 100% up-to-the-second live stats including in-flight seconds
  */
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === 'GET_LIVE_USAGE') {
     (async () => {
       try {
-        // 1. Flush any in-flight seconds from memory to disk
         const inFlight = flushCurrentSession();
         if (inFlight) {
           await recordDomainUsage(inFlight.domain, inFlight.durationSeconds);
         }
 
-        // 2. Fetch fresh today usage from storage
         const todayUsage = await getTodayUsage();
         const current = getCurrentSession();
 
@@ -77,7 +103,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
     })();
 
-    // Required by Chrome to keep message channel open for asynchronous sendResponse
     return true;
   }
 });

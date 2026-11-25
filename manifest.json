@@ -5,7 +5,8 @@
   "description": "Context-aware browser usage analytics and focus companion.",
   "permissions": [
     "tabs",
-    "storage"
+    "storage",
+    "idle"
   ],
   "background": {
     "service_worker": "background/service-worker.js",
