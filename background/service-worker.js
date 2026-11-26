@@ -1,14 +1,14 @@
 import { extractDomain } from '../utils/url-parser.js';
 import { transitionToDomain, pauseTracking, flushCurrentSession, getCurrentSession, resetCurrentSessionTimer, isCurrentTab } from './tracker.js';
-import { recordDomainUsage, getTodayUsage, clearTodayUsage } from './storage.js';
+import { recordDomainUsage, getTodayUsage, clearTodayUsage, setCutoffHour, mergeEarlyMorningData } from './storage.js';
 
-console.log('[NudgeThrough] Background service worker initialized with Tab Lifecycle Hardening.');
+console.log('[NudgeThrough] Background service worker initialized with Session Re-unification.');
 
 // 60 seconds detection interval supported by Chrome
 chrome.idle.setDetectionInterval(60);
 
 /**
- * Handle Tab Activation (User clicks on a different tab)
+ * Handle Tab Activation
  */
 chrome.tabs.onActivated.addListener(async (activeInfo) => {
   try {
@@ -29,11 +29,9 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
 });
 
 /**
- * Handle Tab Closure (Milestone 9)
- * Detects when a tab is closed (Cmd + W) and finalizes tracking if it was the active tab
+ * Handle Tab Closure
  */
 chrome.tabs.onRemoved.addListener(async (tabId, removeInfo) => {
-  // Check if the closed tab was the active session
   if (isCurrentTab(tabId) || removeInfo.isWindowClosing) {
     console.log(`[NudgeThrough] ❌ Active tab closed (Tab ID: ${tabId}). Finalizing session.`);
     const completedSession = pauseTracking();
@@ -41,7 +39,6 @@ chrome.tabs.onRemoved.addListener(async (tabId, removeInfo) => {
       await recordDomainUsage(completedSession.domain, completedSession.durationSeconds);
     }
 
-    // If the window is still open, find which tab became newly active
     if (!removeInfo.isWindowClosing) {
       try {
         const [newActiveTab] = await chrome.tabs.query({ active: true, windowId: removeInfo.windowId });
@@ -104,8 +101,7 @@ chrome.idle.onStateChanged.addListener(async (newState) => {
 });
 
 /**
- * Handle Service Worker Suspension / Browser Quit (Milestone 9)
- * Guarantees in-flight seconds are flushed to disk before the worker unloads
+ * Handle Service Worker Suspension
  */
 chrome.runtime.onSuspend.addListener(async () => {
   console.log('[NudgeThrough] 🛑 Service worker suspending / browser quitting. Flushing in-flight session.');
@@ -151,6 +147,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         sendResponse({ success: true });
       } catch (error) {
         console.error('[NudgeThrough] Error resetting today data:', error);
+        sendResponse({ success: false, error: error.message });
+      }
+    })();
+    return true;
+  }
+
+  // Handle Cutoff Change with Session Re-unification (Milestone 11)
+  if (message.type === 'UPDATE_CUTOFF') {
+    (async () => {
+      try {
+        const { oldCutoff, newCutoff } = message;
+        await mergeEarlyMorningData(oldCutoff, newCutoff);
+        await setCutoffHour(newCutoff);
+        sendResponse({ success: true });
+      } catch (error) {
+        console.error('[NudgeThrough] Error updating cutoff:', error);
         sendResponse({ success: false, error: error.message });
       }
     })();

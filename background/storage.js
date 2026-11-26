@@ -1,12 +1,24 @@
 /**
- * Persistence layer for NudgeThrough with Customizable Day Boundary (Milestone 10).
+ * Persistence layer for NudgeThrough with Session Re-unification (Milestone 11).
  * Wraps chrome.storage.local with daily buckets and clean async methods.
  */
 
 const DEFAULT_CUTOFF_HOUR = 4; // 4:00 AM default for night owls
 
 /**
- * Retrieves user's chosen day cutoff hour (0-5, where 0 is midnight).
+ * Formats any Date object into a pure calendar key (usage_YYYY-MM-DD)
+ * @param {Date} date 
+ * @returns {string}
+ */
+export function getCalendarDateKey(date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `usage_${year}-${month}-${day}`;
+}
+
+/**
+ * Retrieves user's chosen day cutoff hour (0-8, where 0 is midnight).
  * @returns {Promise<number>}
  */
 export async function getCutoffHour() {
@@ -36,7 +48,58 @@ export async function setCutoffHour(hour) {
 }
 
 /**
- * Returns the logical date key in YYYY-MM-DD format based on user's cutoff hour.
+ * When the user extends their night cutoff on the fly (e.g. at 3:05 AM moving 3 AM -> 4 AM),
+ * re-unifies any early-morning minutes from the new day's bucket back into the night's session!
+ * 
+ * @param {number} oldCutoff 
+ * @param {number} newCutoff 
+ */
+export async function mergeEarlyMorningData(oldCutoff, newCutoff) {
+  if (newCutoff <= oldCutoff) return false;
+
+  const now = new Date();
+  const currentHour = now.getHours();
+
+  // Only merge if the user is currently in the extended early-morning window
+  if (currentHour >= oldCutoff && currentHour < newCutoff) {
+    const calendarTodayKey = getCalendarDateKey(now);
+    const yesterday = new Date(now);
+    yesterday.setDate(yesterday.getDate() - 1);
+    const calendarYesterdayKey = getCalendarDateKey(yesterday);
+
+    try {
+      const result = await chrome.storage.local.get([calendarTodayKey, calendarYesterdayKey]);
+      const earlyMorningData = result[calendarTodayKey] || {};
+      const eveningSessionData = result[calendarYesterdayKey] || {};
+
+      const hasEarlyData = Object.keys(earlyMorningData).length > 0;
+
+      if (hasEarlyData) {
+        // Merge early morning minutes back into the evening session
+        for (const [domain, seconds] of Object.entries(earlyMorningData)) {
+          eveningSessionData[domain] = (eveningSessionData[domain] || 0) + seconds;
+        }
+
+        // Save re-unified evening session and remove the early morning bucket
+        await chrome.storage.local.set({ [calendarYesterdayKey]: eveningSessionData });
+        await chrome.storage.local.remove(calendarTodayKey);
+
+        console.log(
+          `[NudgeThrough] 🔄 Re-unified early morning minutes from ${calendarTodayKey} into ${calendarYesterdayKey}!`
+        );
+      }
+      return true;
+    } catch (error) {
+      console.error('[NudgeThrough] Error during session re-unification merge:', error);
+      return false;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Returns the logical date key based on user's cutoff hour.
  * (e.g. at 2:00 AM with a 4 AM cutoff, date is still yesterday's date).
  * @returns {Promise<string>}
  */
@@ -49,10 +112,7 @@ export async function getTodayKey() {
     now.setDate(now.getDate() - 1);
   }
 
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `usage_${year}-${month}-${day}`;
+  return getCalendarDateKey(now);
 }
 
 /**

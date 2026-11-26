@@ -1,8 +1,9 @@
 /**
- * Popup UI Logic for NudgeThrough (Milestone 10: Night Owl Customizable Day Boundary).
+ * Popup UI Logic for NudgeThrough (Milestone 11: Real-Time Session Re-unification).
  */
 
 let refreshInterval = null;
+let currentCutoff = 4;
 
 document.addEventListener('DOMContentLoaded', async () => {
   // Wire up the Reset Today button
@@ -15,12 +16,26 @@ document.addEventListener('DOMContentLoaded', async () => {
   const cutoffSelect = document.getElementById('cutoff-select');
   if (cutoffSelect) {
     const saved = await chrome.storage.local.get('settings_cutoffHour');
-    const cutoff = typeof saved.settings_cutoffHour === 'number' ? saved.settings_cutoffHour : 4;
-    cutoffSelect.value = String(cutoff);
+    currentCutoff = typeof saved.settings_cutoffHour === 'number' ? saved.settings_cutoffHour : 4;
+    cutoffSelect.value = String(currentCutoff);
 
     cutoffSelect.addEventListener('change', async (e) => {
       const newCutoff = parseInt(e.target.value, 10);
-      await chrome.storage.local.set({ settings_cutoffHour: newCutoff });
+      const oldCutoff = currentCutoff;
+      currentCutoff = newCutoff;
+
+      // Ask background to re-unify sessions if extending night on the fly!
+      try {
+        await chrome.runtime.sendMessage({
+          type: 'UPDATE_CUTOFF',
+          oldCutoff,
+          newCutoff
+        });
+      } catch {
+        // Fallback save directly
+        await chrome.storage.local.set({ settings_cutoffHour: newCutoff });
+      }
+
       await updateDashboard();
     });
   }
@@ -57,7 +72,7 @@ async function handleResetToday() {
 }
 
 /**
- * Returns today's storage key in local YYYY-MM-DD format respecting the user's cutoff hour
+ * Returns today's storage key in local YYYY-MM-DD format respecting user's cutoff hour
  */
 async function getLogicalDateKey() {
   const saved = await chrome.storage.local.get('settings_cutoffHour');
@@ -88,7 +103,7 @@ async function updateDashboard() {
   const usageListEl = document.getElementById('usage-list');
   const emptyStateEl = document.getElementById('empty-state');
 
-  // Format logical date (e.g. at 2 AM with a 4 AM cutoff, date shows yesterday's date)
+  // Format logical date
   const { key, logicalDate } = await getLogicalDateKey();
   todayDateEl.textContent = logicalDate.toLocaleDateString(undefined, {
     weekday: 'short',
