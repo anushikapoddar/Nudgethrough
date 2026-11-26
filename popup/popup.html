@@ -48,9 +48,18 @@
       <div class="usage-list" id="usage-list"></div>
     </section>
 
-    <!-- Footer with Reset Button -->
+    <!-- Footer with Night Owl Boundary & Reset Button -->
     <footer class="footer">
-      <span class="footer-note">🔒 100% Local & Private</span>
+      <div class="footer-left">
+        <label for="cutoff-select" class="cutoff-label">Reset:</label>
+        <select id="cutoff-select" class="cutoff-select" title="Time when today's statistics roll over">
+          <option value="0">12 AM</option>
+          <option value="2">2 AM</option>
+          <option value="3">3 AM</option>
+          <option value="4">4 AM (Default)</option>
+          <option value="5">5 AM</option>
+        </select>
+      </div>
       <button class="reset-btn" id="reset-btn" title="Reset Today's Data">Reset Today</button>
     </footer>
   </div>

@@ -1,5 +1,5 @@
 /**
- * Popup UI Logic for NudgeThrough (Milestone 8: Favicons & Data Controls).
+ * Popup UI Logic for NudgeThrough (Milestone 10: Night Owl Customizable Day Boundary).
  */
 
 let refreshInterval = null;
@@ -9,6 +9,20 @@ document.addEventListener('DOMContentLoaded', async () => {
   const resetBtn = document.getElementById('reset-btn');
   if (resetBtn) {
     resetBtn.addEventListener('click', handleResetToday);
+  }
+
+  // Initialize and wire up Cutoff Hour Select
+  const cutoffSelect = document.getElementById('cutoff-select');
+  if (cutoffSelect) {
+    const saved = await chrome.storage.local.get('settings_cutoffHour');
+    const cutoff = typeof saved.settings_cutoffHour === 'number' ? saved.settings_cutoffHour : 4;
+    cutoffSelect.value = String(cutoff);
+
+    cutoffSelect.addEventListener('change', async (e) => {
+      const newCutoff = parseInt(e.target.value, 10);
+      await chrome.storage.local.set({ settings_cutoffHour: newCutoff });
+      await updateDashboard();
+    });
   }
 
   // Initial render immediately
@@ -43,14 +57,25 @@ async function handleResetToday() {
 }
 
 /**
- * Returns today's storage key in local YYYY-MM-DD format (fallback)
+ * Returns today's storage key in local YYYY-MM-DD format respecting the user's cutoff hour
  */
-function getTodayKey() {
+async function getLogicalDateKey() {
+  const saved = await chrome.storage.local.get('settings_cutoffHour');
+  const cutoff = typeof saved.settings_cutoffHour === 'number' ? saved.settings_cutoffHour : 4;
   const now = new Date();
+
+  // If local time is before the cutoff hour, treat it as yesterday's session!
+  if (now.getHours() < cutoff) {
+    now.setDate(now.getDate() - 1);
+  }
+
   const year = now.getFullYear();
   const month = String(now.getMonth() + 1).padStart(2, '0');
   const day = String(now.getDate()).padStart(2, '0');
-  return `usage_${year}-${month}-${day}`;
+  return {
+    key: `usage_${year}-${month}-${day}`,
+    logicalDate: now
+  };
 }
 
 /**
@@ -63,9 +88,9 @@ async function updateDashboard() {
   const usageListEl = document.getElementById('usage-list');
   const emptyStateEl = document.getElementById('empty-state');
 
-  // Format today's date
-  const today = new Date();
-  todayDateEl.textContent = today.toLocaleDateString(undefined, {
+  // Format logical date (e.g. at 2 AM with a 4 AM cutoff, date shows yesterday's date)
+  const { key, logicalDate } = await getLogicalDateKey();
+  todayDateEl.textContent = logicalDate.toLocaleDateString(undefined, {
     weekday: 'short',
     month: 'short',
     day: 'numeric'
@@ -85,7 +110,6 @@ async function updateDashboard() {
     }
   } catch {
     // Fallback: Read directly from chrome.storage.local
-    const key = getTodayKey();
     const result = await chrome.storage.local.get(key);
     todayData = result[key] || {};
   }
