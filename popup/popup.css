@@ -306,7 +306,7 @@ body::-webkit-scrollbar-thumb {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding-top: 8px;
+  padding-top: 10px;
   border-top: 1px solid #21262d;
 }
 
@@ -316,39 +316,65 @@ body::-webkit-scrollbar-thumb {
   gap: 6px;
 }
 
+.moon-icon {
+  font-size: 11px;
+}
+
 .cutoff-label {
-  font-size: 10px;
-  color: #7d8590;
+  font-size: 11px;
+  color: #8b949e;
+  font-weight: 500;
+}
+
+/* Custom Styled Select Wrapper */
+.select-wrapper {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
 }
 
 .cutoff-select {
+  appearance: none;
+  -webkit-appearance: none;
   background-color: #161b22;
-  color: #c9d1d9;
+  color: #e6edf3;
   border: 1px solid #30363d;
-  border-radius: 4px;
-  font-size: 10px;
-  padding: 2px 4px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 3px 20px 3px 8px;
   cursor: pointer;
   outline: none;
   font-family: inherit;
+  transition: all 0.15s ease;
+  background-image: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="10" height="6" viewBox="0 0 10 6"><path fill="%238b949e" d="M0 0l5 6 5-6z"/></svg>');
+  background-repeat: no-repeat;
+  background-position: right 6px center;
+}
+
+.cutoff-select:hover {
+  border-color: #6366f1;
+  background-color: #1c2128;
 }
 
 .cutoff-select:focus {
-  border-color: #6366f1;
+  border-color: #818cf8;
+  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.25);
 }
 
 .reset-btn {
   background: none;
-  border: none;
-  font-size: 10px;
+  border: 1px solid transparent;
+  font-size: 11px;
   color: #7d8590;
   cursor: pointer;
-  padding: 2px 4px;
-  border-radius: 4px;
+  padding: 3px 8px;
+  border-radius: 6px;
   transition: all 0.15s ease;
 }
 
 .reset-btn:hover {
   color: #f85149;
   background-color: rgba(248, 81, 73, 0.1);
+  border-color: rgba(248, 81, 73, 0.2);
 }
