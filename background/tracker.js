@@ -1,12 +1,13 @@
 /**
  * Core state machine for active time tracking.
- * Computes exact duration between domain switches and focus changes.
+ * Computes exact duration between domain switches, window focus changes, and tab closures.
  */
 
 /**
  * @typedef {Object} ActiveSession
  * @property {string} domain
  * @property {number} startTime - Unix timestamp in ms (Date.now())
+ * @property {number | null} tabId - Chrome Tab ID being tracked
  */
 
 /** @type {ActiveSession | null} */
@@ -17,9 +18,10 @@ let currentSession = null;
  * If there was an ongoing session, computes and logs elapsed time.
  * 
  * @param {string | null} newDomain - The new domain to start tracking, or null if pausing
+ * @param {number | null} tabId - The Chrome Tab ID associated with this session
  * @returns {{ domain: string, durationSeconds: number, start: number, end: number } | null} Completed session record if any
  */
-export function transitionToDomain(newDomain) {
+export function transitionToDomain(newDomain, tabId = null) {
   const now = Date.now();
   let completedSession = null;
 
@@ -47,15 +49,25 @@ export function transitionToDomain(newDomain) {
   if (newDomain) {
     currentSession = {
       domain: newDomain,
-      startTime: now
+      startTime: now,
+      tabId: tabId || null
     };
-    console.log(`[NudgeThrough] ▶️ Started tracking: ${newDomain}`);
+    console.log(`[NudgeThrough] ▶️ Started tracking: ${newDomain} (Tab ID: ${tabId})`);
   } else {
     currentSession = null;
     console.log(`[NudgeThrough] ⏸️ Tracking paused (No active tracked domain)`);
   }
 
   return completedSession;
+}
+
+/**
+ * Checks if the given tabId is the one currently being tracked.
+ * @param {number} tabId
+ * @returns {boolean}
+ */
+export function isCurrentTab(tabId) {
+  return currentSession !== null && currentSession.tabId === tabId;
 }
 
 /**
@@ -95,10 +107,10 @@ export function resetCurrentSessionTimer() {
 }
 
 /**
- * Explicitly pause tracking (e.g. Chrome minimized or window blurred)
+ * Explicitly pause tracking (e.g. Chrome minimized, window blurred, or tab closed)
  */
 export function pauseTracking() {
-  return transitionToDomain(null);
+  return transitionToDomain(null, null);
 }
 
 /**

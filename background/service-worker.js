@@ -1,14 +1,14 @@
 import { extractDomain } from '../utils/url-parser.js';
-import { transitionToDomain, pauseTracking, flushCurrentSession, getCurrentSession, resetCurrentSessionTimer } from './tracker.js';
+import { transitionToDomain, pauseTracking, flushCurrentSession, getCurrentSession, resetCurrentSessionTimer, isCurrentTab } from './tracker.js';
 import { recordDomainUsage, getTodayUsage, clearTodayUsage } from './storage.js';
 
-console.log('[NudgeThrough] Background service worker initialized with Favicon & Data Controls.');
+console.log('[NudgeThrough] Background service worker initialized with Tab Lifecycle Hardening.');
 
 // 60 seconds detection interval supported by Chrome
 chrome.idle.setDetectionInterval(60);
 
 /**
- * Handle Tab Activation
+ * Handle Tab Activation (User clicks on a different tab)
  */
 chrome.tabs.onActivated.addListener(async (activeInfo) => {
   try {
@@ -25,6 +25,33 @@ chrome.tabs.onActivated.addListener(async (activeInfo) => {
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
   if (tab.active && changeInfo.url) {
     await handleTab(tab);
+  }
+});
+
+/**
+ * Handle Tab Closure (Milestone 9)
+ * Detects when a tab is closed (Cmd + W) and finalizes tracking if it was the active tab
+ */
+chrome.tabs.onRemoved.addListener(async (tabId, removeInfo) => {
+  // Check if the closed tab was the active session
+  if (isCurrentTab(tabId) || removeInfo.isWindowClosing) {
+    console.log(`[NudgeThrough] ❌ Active tab closed (Tab ID: ${tabId}). Finalizing session.`);
+    const completedSession = pauseTracking();
+    if (completedSession) {
+      await recordDomainUsage(completedSession.domain, completedSession.durationSeconds);
+    }
+
+    // If the window is still open, find which tab became newly active
+    if (!removeInfo.isWindowClosing) {
+      try {
+        const [newActiveTab] = await chrome.tabs.query({ active: true, windowId: removeInfo.windowId });
+        if (newActiveTab) {
+          await handleTab(newActiveTab);
+        }
+      } catch (error) {
+        console.error('[NudgeThrough] Error finding new active tab after closure:', error);
+      }
+    }
   }
 });
 
@@ -77,10 +104,21 @@ chrome.idle.onStateChanged.addListener(async (newState) => {
 });
 
 /**
+ * Handle Service Worker Suspension / Browser Quit (Milestone 9)
+ * Guarantees in-flight seconds are flushed to disk before the worker unloads
+ */
+chrome.runtime.onSuspend.addListener(async () => {
+  console.log('[NudgeThrough] 🛑 Service worker suspending / browser quitting. Flushing in-flight session.');
+  const inFlight = flushCurrentSession();
+  if (inFlight) {
+    await recordDomainUsage(inFlight.domain, inFlight.durationSeconds);
+  }
+});
+
+/**
  * Message Passing Listener
  */
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  // Query live up-to-the-second data
   if (message.type === 'GET_LIVE_USAGE') {
     (async () => {
       try {
@@ -105,7 +143,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
-  // Reset today's browsing data (Milestone 8)
   if (message.type === 'RESET_TODAY') {
     (async () => {
       try {
@@ -127,7 +164,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
  */
 async function handleTab(tab) {
   const domain = tab && tab.url ? extractDomain(tab.url) : null;
-  const completedSession = transitionToDomain(domain);
+  const tabId = tab ? tab.id : null;
+  const completedSession = transitionToDomain(domain, tabId);
 
   if (completedSession) {
     await recordDomainUsage(completedSession.domain, completedSession.durationSeconds);
