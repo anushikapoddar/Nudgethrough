@@ -42,6 +42,18 @@
             <button type="button" class="preset-pill active" data-mins="25">25m</button>
             <button type="button" class="preset-pill" data-mins="45">45m</button>
             <button type="button" class="preset-pill" data-mins="60">60m</button>
+            <button type="button" class="preset-pill" id="custom-pill">Custom</button>
+            <div class="custom-input-wrapper" id="custom-input-wrapper" style="display: none;">
+              <input 
+                type="number" 
+                id="custom-duration-input" 
+                class="custom-duration-input" 
+                min="1" 
+                max="300" 
+                value="30"
+              />
+              <span class="custom-unit">m</span>
+            </div>
           </div>
           <button type="button" class="start-focus-btn" id="start-focus-btn">
             <span>Start Focus</span>

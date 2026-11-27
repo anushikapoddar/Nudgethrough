@@ -70,16 +70,51 @@ function initFocusSessionUI() {
   const inputEl = document.getElementById('focus-intention-input');
   const startBtn = document.getElementById('start-focus-btn');
   const endBtn = document.getElementById('end-focus-btn');
-  const presetPills = document.querySelectorAll('.preset-pill');
+  const presetPills = document.querySelectorAll('.preset-pill[data-mins]');
+  const customPill = document.getElementById('custom-pill');
+  const customWrapper = document.getElementById('custom-input-wrapper');
+  const customInput = document.getElementById('custom-duration-input');
 
-  // Duration preset selection
+  // Preset pills (25m, 45m, 60m)
   presetPills.forEach(pill => {
     pill.addEventListener('click', () => {
       presetPills.forEach(p => p.classList.remove('active'));
+      if (customPill) customPill.classList.remove('active');
+      if (customWrapper) customWrapper.style.display = 'none';
+      if (customPill) customPill.style.display = 'inline-block';
+
       pill.classList.add('active');
       selectedDurationMinutes = parseInt(pill.dataset.mins, 10) || 25;
     });
   });
+
+  // Custom Duration Pill
+  if (customPill && customWrapper && customInput) {
+    customPill.addEventListener('click', () => {
+      presetPills.forEach(p => p.classList.remove('active'));
+      customPill.style.display = 'none';
+      customWrapper.style.display = 'inline-flex';
+      customInput.focus();
+      customInput.select();
+
+      const val = parseInt(customInput.value, 10);
+      selectedDurationMinutes = !isNaN(val) && val > 0 ? val : 30;
+    });
+
+    customInput.addEventListener('input', () => {
+      const val = parseInt(customInput.value, 10);
+      if (!isNaN(val) && val > 0) {
+        selectedDurationMinutes = Math.min(300, val);
+      }
+    });
+
+    customInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        triggerStart();
+      }
+    });
+  }
 
   // Start Session handler
   const triggerStart = async () => {

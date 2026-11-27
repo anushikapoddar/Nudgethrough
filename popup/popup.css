@@ -208,6 +208,45 @@ body::-webkit-scrollbar-thumb {
   font-weight: 600;
 }
 
+/* Custom Duration Input Widget */
+.custom-input-wrapper {
+  display: inline-flex;
+  align-items: center;
+  background-color: #0d1117;
+  border: 1px solid #6366f1;
+  border-radius: 6px;
+  padding: 1px 6px;
+  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.25);
+  transition: all 0.15s ease;
+}
+
+.custom-duration-input {
+  width: 26px;
+  background: transparent;
+  border: none;
+  color: #a5b4fc;
+  font-size: 11px;
+  font-weight: 600;
+  text-align: center;
+  outline: none;
+  font-family: inherit;
+  padding: 2px 0;
+  -moz-appearance: textfield;
+}
+
+.custom-duration-input::-webkit-inner-spin-button,
+.custom-duration-input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.custom-unit {
+  font-size: 11px;
+  color: #818cf8;
+  font-weight: 600;
+  user-select: none;
+}
+
 .start-focus-btn {
   background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
   border: none;
