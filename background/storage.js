@@ -186,8 +186,12 @@ export async function logTimelineChunk(chunk) {
 
     // Coalesce: If the last entry is for the same domain and adjacent in time, merge them!
     const lastEntry = timeline.length > 0 ? timeline[timeline.length - 1] : null;
-    if (lastEntry && lastEntry.domain === newEntry.domain && (newEntry.start - lastEntry.end) <= 5000) {
-      lastEntry.end = newEntry.end;
+    if (
+      lastEntry &&
+      lastEntry.domain === newEntry.domain &&
+      Math.abs(newEntry.start - lastEntry.end) <= 10000
+    ) {
+      lastEntry.end = Math.max(lastEntry.end, newEntry.end);
       lastEntry.durationSeconds += newEntry.durationSeconds;
     } else {
       timeline.push(newEntry);
@@ -209,6 +213,7 @@ export async function logTimelineChunk(chunk) {
 
 /**
  * Retrieves timeline chunks within a given lookback window (default: last 10 minutes).
+ * Coalesces any contiguous fragments of the same domain into clean continuous blocks.
  * This is the exact dataset fed into the V1 AI Focus Coach!
  * 
  * @param {number} lookbackMs - Milliseconds to look back from now (e.g. 10 * 60 * 1000)
@@ -220,7 +225,21 @@ export async function getRecentTimelineChunks(lookbackMs = 10 * 60 * 1000) {
     const timeline = Array.isArray(result[TIMELINE_STORAGE_KEY]) ? result[TIMELINE_STORAGE_KEY] : [];
     const sinceTimestamp = Date.now() - lookbackMs;
 
-    return timeline.filter(item => item.end >= sinceTimestamp);
+    const filtered = timeline.filter(item => item.end >= sinceTimestamp);
+
+    // Coalesce adjacent fragments of the same website
+    const consolidated = [];
+    for (const chunk of filtered) {
+      const prev = consolidated.length > 0 ? consolidated[consolidated.length - 1] : null;
+      if (prev && prev.domain === chunk.domain && Math.abs(chunk.start - prev.end) <= 10000) {
+        prev.end = Math.max(prev.end, chunk.end);
+        prev.durationSeconds += chunk.durationSeconds;
+      } else {
+        consolidated.push({ ...chunk });
+      }
+    }
+
+    return consolidated;
   } catch (error) {
     console.error('[NudgeThrough] Failed to read recent timeline chunks:', error);
     return [];

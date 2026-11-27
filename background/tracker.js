@@ -88,7 +88,9 @@ export function flushCurrentSession() {
   if (durationSeconds >= 1) {
     const flushed = {
       domain: currentSession.domain,
-      durationSeconds
+      durationSeconds,
+      start: currentSession.startTime,
+      end: now
     };
     currentSession.startTime = now;
     return flushed;
