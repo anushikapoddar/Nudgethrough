@@ -16,18 +16,129 @@ import {
 
 console.log('[NudgeThrough] Background service worker initialized with Timeline & Focus Engine (V1).');
 
+const FOCUS_ALARM_NAME = 'focus-eval-alarm';
+const EVALUATION_INTERVAL_MINUTES = 10;
+
 // Expose helpers to DevTools console for debugging
 globalThis.getRecentTimelineChunks = getRecentTimelineChunks;
 globalThis.clearTimeline = clearTimeline;
 globalThis.startFocusSession = startFocusSession;
 globalThis.getActiveFocusSession = getActiveFocusSession;
 globalThis.endFocusSession = endFocusSession;
+globalThis.startHeartbeatAlarm = startHeartbeatAlarm;
+globalThis.stopHeartbeatAlarm = stopHeartbeatAlarm;
+globalThis.triggerHeartbeatEvaluation = () => evaluateHeartbeat(true);
 
 // 60 seconds detection interval supported by Chrome
 chrome.idle.setDetectionInterval(60);
 
 // Initialize badge on startup
 updateToolbarBadge();
+
+// Ensure alarm exists if a session is currently active across worker restarts
+(async () => {
+  try {
+    const active = await getActiveFocusSession();
+    if (active && Date.now() < active.endTime) {
+      const existingAlarm = await chrome.alarms.get(FOCUS_ALARM_NAME);
+      if (!existingAlarm) {
+        await startHeartbeatAlarm();
+      }
+    }
+  } catch (err) {
+    console.debug('[NudgeThrough] Startup session check:', err);
+  }
+})();
+
+/**
+ * Starts the periodic heartbeat alarm for active focus session evaluation.
+ * Fires every 10 minutes (or on interval).
+ */
+export async function startHeartbeatAlarm() {
+  await chrome.alarms.clear(FOCUS_ALARM_NAME);
+  chrome.alarms.create(FOCUS_ALARM_NAME, {
+    delayInMinutes: EVALUATION_INTERVAL_MINUTES,
+    periodInMinutes: EVALUATION_INTERVAL_MINUTES
+  });
+  console.log(`[NudgeThrough] ⏰ Heartbeat alarm registered: fires every ${EVALUATION_INTERVAL_MINUTES}m`);
+}
+
+/**
+ * Clears the heartbeat alarm when a focus session concludes.
+ */
+export async function stopHeartbeatAlarm() {
+  await chrome.alarms.clear(FOCUS_ALARM_NAME);
+  console.log('[NudgeThrough] ⏰ Heartbeat alarm cleared.');
+}
+
+/**
+ * Evaluates the current focus session's recent browsing window.
+ * Gathers intention, remaining time, and recent 10-minute timeline chunks into an AI payload.
+ * 
+ * @param {boolean} isManualTrigger - True if invoked via DevTools fast-test helper
+ * @returns {Promise<Object | null>}
+ */
+export async function evaluateHeartbeat(isManualTrigger = false) {
+  const session = await getActiveFocusSession();
+  if (!session) {
+    console.log('[NudgeThrough] ⏰ Heartbeat skipped: No active focus session.');
+    await stopHeartbeatAlarm();
+    return null;
+  }
+
+  const now = Date.now();
+  if (now >= session.endTime) {
+    console.log(`[NudgeThrough] 🏁 Focus session goal reached ("${session.intention}"). Ending session.`);
+    await endFocusSession('completed');
+    await stopHeartbeatAlarm();
+    return null;
+  }
+
+  // Flush in-flight time for current tab so latest seconds are accounted for
+  const inFlight = flushCurrentSession();
+  if (inFlight) {
+    await recordDomainUsage(inFlight.domain, inFlight.durationSeconds);
+    await logTimelineChunk(inFlight);
+  }
+
+  const lookbackMs = EVALUATION_INTERVAL_MINUTES * 60 * 1000;
+  const timelineChunks = await getRecentTimelineChunks(lookbackMs);
+  const remainingMinutes = Math.max(0, Math.round((session.endTime - now) / 60000));
+  const elapsedMinutes = Math.round((now - session.startTime) / 60000);
+
+  const payload = {
+    sessionId: session.sessionId,
+    intention: session.intention,
+    targetDurationMinutes: session.targetDurationMinutes,
+    elapsedMinutes,
+    remainingMinutes,
+    timelineWindowMinutes: EVALUATION_INTERVAL_MINUTES,
+    timelineChunks,
+    isManualTrigger,
+    timestamp: now
+  };
+
+  console.log(
+    `[NudgeThrough] 💓 Focus Heartbeat Evaluated (${isManualTrigger ? 'Manual' : 'Scheduled'})!\n` +
+    `🎯 Goal: "${session.intention}" | ⏳ Remaining: ${remainingMinutes}m | 📦 Chunks in Window: ${timelineChunks.length}`
+  );
+  if (timelineChunks.length > 0) {
+    console.table(timelineChunks);
+  } else {
+    console.log('[NudgeThrough] (No external websites visited in this window)');
+  }
+
+  return payload;
+}
+
+/**
+ * Listener for Chrome Alarms
+ */
+chrome.alarms.onAlarm.addListener(async (alarm) => {
+  if (alarm.name === FOCUS_ALARM_NAME) {
+    await evaluateHeartbeat(false);
+  }
+});
 
 /**
  * Updates the extension toolbar badge with concise active time today
@@ -232,6 +343,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     (async () => {
       try {
         const session = await startFocusSession(message.intention, message.durationMinutes);
+        await startHeartbeatAlarm();
         sendResponse({ success: true, session });
       } catch (error) {
         console.error('[NudgeThrough] Error starting focus session:', error);
@@ -258,6 +370,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     (async () => {
       try {
         const session = await endFocusSession(message.status || 'completed');
+        await stopHeartbeatAlarm();
         sendResponse({ success: true, session });
       } catch (error) {
         console.error('[NudgeThrough] Error ending focus session:', error);
