@@ -169,7 +169,7 @@ async function updateDashboard() {
     item.innerHTML = `
       <div class="item-top">
         <div class="item-left">
-          <img class="site-favicon" src="${faviconUrl}" alt="" loading="lazy" onerror="this.style.display='none'">
+          <img class="site-favicon" src="${faviconUrl}" alt="" loading="lazy">
           <span class="item-domain" title="${escapeHtml(domain)}">${escapeHtml(domain)}</span>
           ${isCurrentlyActive ? '<span class="active-badge">Active</span>' : ''}
         </div>
@@ -179,6 +179,14 @@ async function updateDashboard() {
         <div class="progress-fill ${isCurrentlyActive ? 'active-fill' : ''}" style="width: ${percentage}%"></div>
       </div>
     `;
+
+    // Gracefully hide broken favicons without violating Chrome Content Security Policy
+    const faviconImg = item.querySelector('.site-favicon');
+    if (faviconImg) {
+      faviconImg.addEventListener('error', () => {
+        faviconImg.style.display = 'none';
+      });
+    }
 
     usageListEl.appendChild(item);
   });
