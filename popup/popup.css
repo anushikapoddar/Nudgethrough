@@ -255,7 +255,7 @@ body::-webkit-scrollbar-thumb {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 155px;
+  max-width: 135px;
 }
 
 .active-badge {
@@ -270,6 +270,12 @@ body::-webkit-scrollbar-thumb {
   letter-spacing: 0.4px;
 }
 
+.item-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .item-time {
   font-size: 12px;
   font-weight: 600;
@@ -279,6 +285,19 @@ body::-webkit-scrollbar-thumb {
 
 .item-time.active-timer {
   color: #c7d2fe;
+}
+
+.item-percentage {
+  font-size: 10px;
+  font-weight: 600;
+  color: #8b949e;
+  background-color: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-variant-numeric: tabular-nums;
+  min-width: 28px;
+  text-align: center;
 }
 
 /* Progress Bar */

@@ -173,7 +173,10 @@ async function updateDashboard() {
           <span class="item-domain" title="${escapeHtml(domain)}">${escapeHtml(domain)}</span>
           ${isCurrentlyActive ? '<span class="active-badge">Active</span>' : ''}
         </div>
-        <span class="item-time ${isCurrentlyActive ? 'active-timer' : ''}">${formatDuration(seconds)}</span>
+        <div class="item-right">
+          <span class="item-time ${isCurrentlyActive ? 'active-timer' : ''}">${formatDuration(seconds)}</span>
+          <span class="item-percentage">${percentage}%</span>
+        </div>
       </div>
       <div class="progress-track">
         <div class="progress-fill ${isCurrentlyActive ? 'active-fill' : ''}" style="width: ${percentage}%"></div>
