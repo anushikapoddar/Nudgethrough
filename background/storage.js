@@ -247,6 +247,15 @@ export async function getRecentTimelineChunks(lookbackMs = 10 * 60 * 1000) {
 }
 
 /**
+ * Wipes the timeline chunk buffer completely (useful for fresh testing)
+ */
+export async function clearTimeline() {
+  await chrome.storage.local.remove(TIMELINE_STORAGE_KEY);
+  console.log('[NudgeThrough] 🗑️ Timeline buffer cleared!');
+  return [];
+}
+
+/**
  * Clears today's usage dictionary from storage
  * @returns {Promise<boolean>}
  */

@@ -1,11 +1,12 @@
 import { extractDomain } from '../utils/url-parser.js';
 import { transitionToDomain, pauseTracking, flushCurrentSession, getCurrentSession, resetCurrentSessionTimer, isCurrentTab } from './tracker.js';
-import { recordDomainUsage, getTodayUsage, clearTodayUsage, setCutoffHour, mergeEarlyMorningData, logTimelineChunk, getRecentTimelineChunks } from './storage.js';
+import { recordDomainUsage, getTodayUsage, clearTodayUsage, setCutoffHour, mergeEarlyMorningData, logTimelineChunk, getRecentTimelineChunks, clearTimeline } from './storage.js';
 
 console.log('[NudgeThrough] Background service worker initialized with Timeline Engine (V1).');
 
-// Expose helper to DevTools console for debugging
+// Expose helpers to DevTools console for debugging
 globalThis.getRecentTimelineChunks = getRecentTimelineChunks;
+globalThis.clearTimeline = clearTimeline;
 
 // 60 seconds detection interval supported by Chrome
 chrome.idle.setDetectionInterval(60);
@@ -162,7 +163,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const inFlight = flushCurrentSession();
         if (inFlight) {
           await recordDomainUsage(inFlight.domain, inFlight.durationSeconds);
-          await logTimelineChunk(inFlight);
         }
 
         await updateToolbarBadge();
