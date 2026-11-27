@@ -4,7 +4,6 @@
 
 let refreshInterval = null;
 let currentCutoff = 4;
-let isExpanded = false;
 
 document.addEventListener('DOMContentLoaded', async () => {
   // Wire up the Reset Today button
@@ -157,13 +156,10 @@ async function updateDashboard() {
   // Sort domains descending by time spent
   domainEntries.sort((a, b) => b[1] - a[1]);
 
-  // Determine visible entries based on expanded state
-  const visibleEntries = isExpanded ? domainEntries : domainEntries.slice(0, 5);
-
   // Render list
   usageListEl.innerHTML = '';
 
-  visibleEntries.forEach(([domain, seconds]) => {
+  domainEntries.forEach(([domain, seconds]) => {
     const percentage = totalSeconds > 0 ? Math.round((seconds / totalSeconds) * 100) : 0;
     const isCurrentlyActive = domain === activeDomain;
     const faviconUrl = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=32`;
@@ -197,19 +193,6 @@ async function updateDashboard() {
 
     usageListEl.appendChild(item);
   });
-
-  // Add "Show More / Show Less" toggle if more than 5 websites
-  if (domainEntries.length > 5) {
-    const toggleBtn = document.createElement('button');
-    toggleBtn.className = 'toggle-expand-btn';
-    const remainingCount = domainEntries.length - 5;
-    toggleBtn.textContent = isExpanded ? 'Show less ▴' : `Show ${remainingCount} more sites ▾`;
-    toggleBtn.addEventListener('click', () => {
-      isExpanded = !isExpanded;
-      updateDashboard();
-    });
-    usageListEl.appendChild(toggleBtn);
-  }
 }
 
 /**
