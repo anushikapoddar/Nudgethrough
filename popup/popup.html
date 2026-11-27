@@ -23,6 +23,52 @@
       </div>
     </header>
 
+    <!-- Focus Session Section (Milestone 16) -->
+    <section class="focus-section" id="focus-section">
+      <!-- Idle State: Launcher -->
+      <div class="focus-launcher" id="focus-launcher">
+        <div class="focus-input-wrapper">
+          <input 
+            type="text" 
+            id="focus-intention-input" 
+            class="focus-input" 
+            placeholder="What do you want to accomplish?" 
+            maxlength="80"
+            autocomplete="off"
+          />
+        </div>
+        <div class="focus-controls-row">
+          <div class="focus-presets" id="focus-presets">
+            <button type="button" class="preset-pill active" data-mins="25">25m</button>
+            <button type="button" class="preset-pill" data-mins="45">45m</button>
+            <button type="button" class="preset-pill" data-mins="60">60m</button>
+          </div>
+          <button type="button" class="start-focus-btn" id="start-focus-btn">
+            <span>Start Focus</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Active State: Session in Progress -->
+      <div class="focus-active-card" id="focus-active-card" style="display: none;">
+        <div class="focus-active-header">
+          <div class="focus-pulse-badge">
+            <span class="focus-pulse-dot"></span>
+            <span class="focus-pulse-text">In Focus</span>
+          </div>
+          <button type="button" class="end-focus-btn" id="end-focus-btn" title="End Session Early">End Early</button>
+        </div>
+        <div class="focus-active-intention" id="focus-active-intention">Working on task</div>
+        <div class="focus-timer-row">
+          <div class="focus-countdown" id="focus-countdown">25:00</div>
+          <span class="focus-duration-tag" id="focus-duration-tag">25m goal</span>
+        </div>
+        <div class="focus-progress-track">
+          <div class="focus-progress-fill" id="focus-progress-fill" style="width: 0%"></div>
+        </div>
+      </div>
+    </section>
+
     <!-- Hero Stat: Total Browsing Today -->
     <section class="hero-card">
       <span class="hero-label">Today's Active Browsing</span>

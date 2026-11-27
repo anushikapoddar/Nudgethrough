@@ -1,12 +1,27 @@
 import { extractDomain } from '../utils/url-parser.js';
 import { transitionToDomain, pauseTracking, flushCurrentSession, getCurrentSession, resetCurrentSessionTimer, isCurrentTab } from './tracker.js';
-import { recordDomainUsage, getTodayUsage, clearTodayUsage, setCutoffHour, mergeEarlyMorningData, logTimelineChunk, getRecentTimelineChunks, clearTimeline } from './storage.js';
+import { 
+  recordDomainUsage, 
+  getTodayUsage, 
+  clearTodayUsage, 
+  setCutoffHour, 
+  mergeEarlyMorningData, 
+  logTimelineChunk, 
+  getRecentTimelineChunks, 
+  clearTimeline,
+  startFocusSession,
+  getActiveFocusSession,
+  endFocusSession
+} from './storage.js';
 
-console.log('[NudgeThrough] Background service worker initialized with Timeline Engine (V1).');
+console.log('[NudgeThrough] Background service worker initialized with Timeline & Focus Engine (V1).');
 
 // Expose helpers to DevTools console for debugging
 globalThis.getRecentTimelineChunks = getRecentTimelineChunks;
 globalThis.clearTimeline = clearTimeline;
+globalThis.startFocusSession = startFocusSession;
+globalThis.getActiveFocusSession = getActiveFocusSession;
+globalThis.endFocusSession = endFocusSession;
 
 // 60 seconds detection interval supported by Chrome
 chrome.idle.setDetectionInterval(60);
@@ -207,6 +222,45 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         sendResponse({ success: true });
       } catch (error) {
         console.error('[NudgeThrough] Error resetting today data:', error);
+        sendResponse({ success: false, error: error.message });
+      }
+    })();
+    return true;
+  }
+
+  if (message.type === 'START_FOCUS_SESSION') {
+    (async () => {
+      try {
+        const session = await startFocusSession(message.intention, message.durationMinutes);
+        sendResponse({ success: true, session });
+      } catch (error) {
+        console.error('[NudgeThrough] Error starting focus session:', error);
+        sendResponse({ success: false, error: error.message });
+      }
+    })();
+    return true;
+  }
+
+  if (message.type === 'GET_FOCUS_SESSION') {
+    (async () => {
+      try {
+        const session = await getActiveFocusSession();
+        sendResponse({ success: true, session });
+      } catch (error) {
+        console.error('[NudgeThrough] Error getting active focus session:', error);
+        sendResponse({ success: false, error: error.message });
+      }
+    })();
+    return true;
+  }
+
+  if (message.type === 'END_FOCUS_SESSION') {
+    (async () => {
+      try {
+        const session = await endFocusSession(message.status || 'completed');
+        sendResponse({ success: true, session });
+      } catch (error) {
+        console.error('[NudgeThrough] Error ending focus session:', error);
         sendResponse({ success: false, error: error.message });
       }
     })();

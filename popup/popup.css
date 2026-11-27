@@ -7,7 +7,7 @@
 
 body {
   width: 340px;
-  max-height: 520px;
+  max-height: 580px;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   background-color: #0d1117;
   color: #e6edf3;
@@ -109,6 +109,239 @@ body::-webkit-scrollbar-thumb {
   font-size: 11px;
   font-weight: 600;
   color: #3fb950;
+}
+
+/* ==========================================================================
+   Focus Session Section (Milestone 16)
+   ========================================================================== */
+.focus-section {
+  background: linear-gradient(180deg, #161b22 0%, #0e1217 100%);
+  border: 1px solid #30363d;
+  border-radius: 10px;
+  padding: 12px;
+  position: relative;
+  overflow: hidden;
+  transition: all 0.25s ease;
+}
+
+/* Idle State: Launcher */
+.focus-launcher {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.focus-input-wrapper {
+  position: relative;
+  width: 100%;
+}
+
+.focus-input {
+  width: 100%;
+  background-color: #0d1117;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  padding: 7px 10px;
+  font-size: 12px;
+  color: #f0f6fc;
+  outline: none;
+  font-family: inherit;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.focus-input::placeholder {
+  color: #7d8590;
+  font-size: 11px;
+}
+
+.focus-input:focus {
+  border-color: #6366f1;
+  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.25);
+}
+
+.focus-input.input-error {
+  border-color: #f85149;
+  box-shadow: 0 0 0 2px rgba(248, 81, 73, 0.25);
+  animation: shake 0.3s ease;
+}
+
+@keyframes shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-4px); }
+  75% { transform: translateX(4px); }
+}
+
+.focus-controls-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.focus-presets {
+  display: flex;
+  gap: 4px;
+}
+
+.preset-pill {
+  background-color: #21262d;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  color: #8b949e;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 4px 8px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  font-family: inherit;
+}
+
+.preset-pill:hover {
+  color: #e6edf3;
+  background-color: #30363d;
+}
+
+.preset-pill.active {
+  background: rgba(99, 102, 241, 0.2);
+  border-color: #6366f1;
+  color: #a5b4fc;
+  font-weight: 600;
+}
+
+.start-focus-btn {
+  background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
+  border: none;
+  border-radius: 6px;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 5px 12px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  font-family: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  box-shadow: 0 2px 6px rgba(99, 102, 241, 0.3);
+}
+
+.start-focus-btn:hover {
+  background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%);
+  box-shadow: 0 3px 8px rgba(99, 102, 241, 0.5);
+  transform: translateY(-1px);
+}
+
+.start-focus-btn:active {
+  transform: translateY(0);
+}
+
+/* Active State: Card in Progress */
+.focus-active-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.focus-active-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.focus-pulse-badge {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  background-color: rgba(99, 102, 241, 0.15);
+  border: 1px solid rgba(99, 102, 241, 0.35);
+  padding: 2px 7px;
+  border-radius: 10px;
+}
+
+.focus-pulse-dot {
+  width: 6px;
+  height: 6px;
+  background-color: #818cf8;
+  border-radius: 50%;
+  box-shadow: 0 0 6px #818cf8;
+  animation: pulse 1.8s infinite ease-in-out;
+}
+
+.focus-pulse-text {
+  font-size: 10px;
+  font-weight: 600;
+  color: #c7d2fe;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.end-focus-btn {
+  background: none;
+  border: 1px solid rgba(248, 81, 73, 0.25);
+  border-radius: 4px;
+  color: #f85149;
+  font-size: 10px;
+  font-weight: 500;
+  padding: 2px 6px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  font-family: inherit;
+}
+
+.end-focus-btn:hover {
+  background-color: rgba(248, 81, 73, 0.15);
+  border-color: #f85149;
+}
+
+.focus-active-intention {
+  font-size: 12px;
+  font-weight: 500;
+  color: #f0f6fc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 2px 0;
+}
+
+.focus-timer-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.focus-countdown {
+  font-size: 22px;
+  font-weight: 700;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.5px;
+  text-shadow: 0 0 10px rgba(99, 102, 241, 0.4);
+}
+
+.focus-countdown.is-expired {
+  color: #3fb950;
+  text-shadow: 0 0 10px rgba(63, 185, 80, 0.4);
+}
+
+.focus-duration-tag {
+  font-size: 10px;
+  color: #8b949e;
+  font-weight: 500;
+}
+
+.focus-progress-track {
+  width: 100%;
+  height: 4px;
+  background-color: #21262d;
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.focus-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #6366f1, #a855f7);
+  border-radius: 2px;
+  transition: width 0.3s ease;
 }
 
 /* Hero Stat Card */

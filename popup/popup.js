@@ -1,11 +1,15 @@
 /**
- * Popup UI Logic for NudgeThrough (Milestone 11: Real-Time Session Re-unification).
+ * Popup UI Logic for NudgeThrough (Milestone 16: Focus Session UI & State Machine).
  */
 
 let refreshInterval = null;
 let currentCutoff = 4;
+let selectedDurationMinutes = 25;
 
 document.addEventListener('DOMContentLoaded', async () => {
+  // Wire up Focus Session controls (Milestone 16)
+  initFocusSessionUI();
+
   // Wire up the Reset Today button
   const resetBtn = document.getElementById('reset-btn');
   if (resetBtn) {
@@ -41,10 +45,14 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   // Initial render immediately
+  await updateFocusUI();
   await updateDashboard();
 
   // Tick live every 1 second while popup is open
-  refreshInterval = setInterval(updateDashboard, 1000);
+  refreshInterval = setInterval(async () => {
+    await updateFocusUI();
+    await updateDashboard();
+  }, 1000);
 });
 
 // Clean up timer when window unloads
@@ -53,6 +61,131 @@ window.addEventListener('unload', () => {
     clearInterval(refreshInterval);
   }
 });
+
+/**
+ * Initializes listeners for Focus Session Launcher and Active View
+ */
+function initFocusSessionUI() {
+  const launcherEl = document.getElementById('focus-launcher');
+  const inputEl = document.getElementById('focus-intention-input');
+  const startBtn = document.getElementById('start-focus-btn');
+  const endBtn = document.getElementById('end-focus-btn');
+  const presetPills = document.querySelectorAll('.preset-pill');
+
+  // Duration preset selection
+  presetPills.forEach(pill => {
+    pill.addEventListener('click', () => {
+      presetPills.forEach(p => p.classList.remove('active'));
+      pill.classList.add('active');
+      selectedDurationMinutes = parseInt(pill.dataset.mins, 10) || 25;
+    });
+  });
+
+  // Start Session handler
+  const triggerStart = async () => {
+    const intention = (inputEl.value || '').trim();
+    if (!intention) {
+      inputEl.classList.add('input-error');
+      inputEl.focus();
+      setTimeout(() => inputEl.classList.remove('input-error'), 600);
+      return;
+    }
+
+    try {
+      await chrome.runtime.sendMessage({
+        type: 'START_FOCUS_SESSION',
+        intention,
+        durationMinutes: selectedDurationMinutes
+      });
+      inputEl.value = '';
+      await updateFocusUI();
+    } catch (error) {
+      console.error('[NudgeThrough] Failed to start focus session:', error);
+    }
+  };
+
+  if (startBtn) {
+    startBtn.addEventListener('click', triggerStart);
+  }
+
+  if (inputEl) {
+    inputEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        triggerStart();
+      }
+    });
+  }
+
+  // End Session handler
+  if (endBtn) {
+    endBtn.addEventListener('click', async () => {
+      try {
+        await chrome.runtime.sendMessage({
+          type: 'END_FOCUS_SESSION',
+          status: 'cancelled'
+        });
+        await updateFocusUI();
+      } catch (error) {
+        console.error('[NudgeThrough] Failed to end focus session:', error);
+      }
+    });
+  }
+}
+
+/**
+ * Syncs the Focus Session UI with background storage state.
+ * Ticks live countdown when active or restores launcher when idle.
+ */
+async function updateFocusUI() {
+  const launcherEl = document.getElementById('focus-launcher');
+  const activeCardEl = document.getElementById('focus-active-card');
+  const activeIntentionEl = document.getElementById('focus-active-intention');
+  const countdownEl = document.getElementById('focus-countdown');
+  const durationTagEl = document.getElementById('focus-duration-tag');
+  const progressFillEl = document.getElementById('focus-progress-fill');
+
+  if (!launcherEl || !activeCardEl) return;
+
+  try {
+    const response = await chrome.runtime.sendMessage({ type: 'GET_FOCUS_SESSION' });
+    const session = response && response.session;
+
+    if (session && session.status === 'active') {
+      launcherEl.style.display = 'none';
+      activeCardEl.style.display = 'flex';
+
+      activeIntentionEl.textContent = session.intention;
+      durationTagEl.textContent = `${session.targetDurationMinutes}m goal`;
+
+      const now = Date.now();
+      const remainingMs = session.endTime - now;
+      const totalMs = session.endTime - session.startTime;
+      const elapsedMs = Math.max(0, now - session.startTime);
+      const progressPct = Math.min(100, Math.max(0, (elapsedMs / totalMs) * 100));
+
+      progressFillEl.style.width = `${progressPct}%`;
+
+      if (remainingMs <= 0) {
+        countdownEl.textContent = '🎉 Goal Reached!';
+        countdownEl.classList.add('is-expired');
+        progressFillEl.style.width = '100%';
+      } else {
+        countdownEl.classList.remove('is-expired');
+        const remainingSecs = Math.ceil(remainingMs / 1000);
+        const mins = Math.floor(remainingSecs / 60);
+        const secs = remainingSecs % 60;
+        countdownEl.textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+      }
+    } else {
+      launcherEl.style.display = 'flex';
+      activeCardEl.style.display = 'none';
+    }
+  } catch (error) {
+    // If background worker is temporarily waking up, retain safe UI state
+    console.debug('[NudgeThrough] Syncing focus session state:', error);
+  }
+}
 
 /**
  * Handle Reset Today's Data

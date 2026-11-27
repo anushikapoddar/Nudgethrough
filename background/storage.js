@@ -255,6 +255,99 @@ export async function clearTimeline() {
   return [];
 }
 
+const FOCUS_SESSION_KEY = 'active_focus_session';
+const FOCUS_HISTORY_KEY = 'focus_sessions_history';
+
+/**
+ * Starts a new intentional focus session (Milestone 16).
+ * 
+ * @param {string} intention - What the user aims to accomplish
+ * @param {number} durationMinutes - Intended duration (e.g. 25, 45, 60)
+ * @returns {Promise<Object>}
+ */
+export async function startFocusSession(intention, durationMinutes = 25) {
+  const now = Date.now();
+  const safeDuration = Math.max(1, parseInt(durationMinutes, 10) || 25);
+  const endTime = now + (safeDuration * 60 * 1000);
+
+  const session = {
+    sessionId: `session_${now}`,
+    intention: (intention || 'Focused Work').trim(),
+    targetDurationMinutes: safeDuration,
+    startTime: now,
+    endTime,
+    status: 'active'
+  };
+
+  try {
+    await chrome.storage.local.set({ [FOCUS_SESSION_KEY]: session });
+    console.log(`[NudgeThrough] 🎯 Focus Session started: "${session.intention}" for ${safeDuration}m`);
+    return session;
+  } catch (error) {
+    console.error('[NudgeThrough] Failed to start focus session:', error);
+    return null;
+  }
+}
+
+/**
+ * Retrieves the currently active focus session if one exists.
+ * @returns {Promise<Object | null>}
+ */
+export async function getActiveFocusSession() {
+  try {
+    const result = await chrome.storage.local.get(FOCUS_SESSION_KEY);
+    const session = result[FOCUS_SESSION_KEY];
+    if (session && session.status === 'active') {
+      return session;
+    }
+    return null;
+  } catch (error) {
+    console.error('[NudgeThrough] Error reading active focus session:', error);
+    return null;
+  }
+}
+
+/**
+ * Concludes or cancels the active focus session.
+ * Archives the completed session into history.
+ * 
+ * @param {'completed' | 'cancelled'} status
+ * @returns {Promise<Object | null>}
+ */
+export async function endFocusSession(status = 'completed') {
+  try {
+    const result = await chrome.storage.local.get([FOCUS_SESSION_KEY, FOCUS_HISTORY_KEY]);
+    const current = result[FOCUS_SESSION_KEY];
+
+    if (!current) {
+      return null;
+    }
+
+    const completed = {
+      ...current,
+      status,
+      completedAt: Date.now()
+    };
+
+    const history = Array.isArray(result[FOCUS_HISTORY_KEY]) ? result[FOCUS_HISTORY_KEY] : [];
+    history.push(completed);
+
+    // Keep up to 50 historical focus sessions
+    if (history.length > 50) {
+      history.splice(0, history.length - 50);
+    }
+
+    await chrome.storage.local.set({ [FOCUS_HISTORY_KEY]: history });
+    await chrome.storage.local.remove(FOCUS_SESSION_KEY);
+
+    console.log(`[NudgeThrough] 🏁 Focus Session ended (${status}): "${current.intention}"`);
+    return completed;
+  } catch (error) {
+    console.error('[NudgeThrough] Error ending focus session:', error);
+    return null;
+  }
+}
+
 /**
  * Clears today's usage dictionary from storage
  * @returns {Promise<boolean>}
