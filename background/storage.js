@@ -184,7 +184,14 @@ export async function logTimelineChunk(chunk) {
     const result = await chrome.storage.local.get(TIMELINE_STORAGE_KEY);
     const timeline = Array.isArray(result[TIMELINE_STORAGE_KEY]) ? result[TIMELINE_STORAGE_KEY] : [];
 
-    timeline.push(newEntry);
+    // Coalesce: If the last entry is for the same domain and adjacent in time, merge them!
+    const lastEntry = timeline.length > 0 ? timeline[timeline.length - 1] : null;
+    if (lastEntry && lastEntry.domain === newEntry.domain && (newEntry.start - lastEntry.end) <= 5000) {
+      lastEntry.end = newEntry.end;
+      lastEntry.durationSeconds += newEntry.durationSeconds;
+    } else {
+      timeline.push(newEntry);
+    }
 
     // Prune entries older than MAX_TIMELINE_AGE_MS (48 hours)
     const purgeCutoff = now - MAX_TIMELINE_AGE_MS;
@@ -193,7 +200,7 @@ export async function logTimelineChunk(chunk) {
     await chrome.storage.local.set({ [TIMELINE_STORAGE_KEY]: prunedTimeline });
 
     console.log(
-      `[NudgeThrough] 📜 Timeline logged: ${chunk.domain} for ${chunk.durationSeconds}s. Total stored chunks: ${prunedTimeline.length}`
+      `[NudgeThrough] 📜 Timeline logged: ${chunk.domain} (+${chunk.durationSeconds}s). Total chunks: ${prunedTimeline.length}`
     );
   } catch (error) {
     console.error('[NudgeThrough] Failed to log timeline chunk:', error);
