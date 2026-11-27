@@ -1,8 +1,11 @@
 import { extractDomain } from '../utils/url-parser.js';
 import { transitionToDomain, pauseTracking, flushCurrentSession, getCurrentSession, resetCurrentSessionTimer, isCurrentTab } from './tracker.js';
-import { recordDomainUsage, getTodayUsage, clearTodayUsage, setCutoffHour, mergeEarlyMorningData } from './storage.js';
+import { recordDomainUsage, getTodayUsage, clearTodayUsage, setCutoffHour, mergeEarlyMorningData, logTimelineChunk, getRecentTimelineChunks } from './storage.js';
 
-console.log('[NudgeThrough] Background service worker initialized with Toolbar Badge.');
+console.log('[NudgeThrough] Background service worker initialized with Timeline Engine (V1).');
+
+// Expose helper to DevTools console for debugging
+globalThis.getRecentTimelineChunks = getRecentTimelineChunks;
 
 // 60 seconds detection interval supported by Chrome
 chrome.idle.setDetectionInterval(60);
@@ -11,13 +14,12 @@ chrome.idle.setDetectionInterval(60);
 updateToolbarBadge();
 
 /**
- * Updates the extension toolbar badge with concise active time today (Milestone 12)
+ * Updates the extension toolbar badge with concise active time today
  */
 export async function updateToolbarBadge() {
   try {
     const todayUsage = await getTodayUsage();
     
-    // Filter out internal browser pages so only real web browsing is counted
     const totalSeconds = Object.entries(todayUsage)
       .filter(([domain]) => !domain.startsWith('chrome://') && !domain.startsWith('chrome-extension://'))
       .reduce((sum, [, sec]) => sum + sec, 0);
@@ -69,6 +71,7 @@ chrome.tabs.onRemoved.addListener(async (tabId, removeInfo) => {
     const completedSession = pauseTracking();
     if (completedSession) {
       await recordDomainUsage(completedSession.domain, completedSession.durationSeconds);
+      await logTimelineChunk(completedSession);
       await updateToolbarBadge();
     }
 
@@ -94,6 +97,7 @@ chrome.windows.onFocusChanged.addListener(async (windowId) => {
     const completedSession = pauseTracking();
     if (completedSession) {
       await recordDomainUsage(completedSession.domain, completedSession.durationSeconds);
+      await logTimelineChunk(completedSession);
       await updateToolbarBadge();
     }
   } else {
@@ -120,6 +124,7 @@ chrome.idle.onStateChanged.addListener(async (newState) => {
     const completedSession = pauseTracking();
     if (completedSession) {
       await recordDomainUsage(completedSession.domain, completedSession.durationSeconds);
+      await logTimelineChunk(completedSession);
       await updateToolbarBadge();
     }
   } else if (newState === 'active') {
@@ -143,6 +148,7 @@ chrome.runtime.onSuspend.addListener(async () => {
   const inFlight = flushCurrentSession();
   if (inFlight) {
     await recordDomainUsage(inFlight.domain, inFlight.durationSeconds);
+    await logTimelineChunk(inFlight);
   }
 });
 
@@ -156,6 +162,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const inFlight = flushCurrentSession();
         if (inFlight) {
           await recordDomainUsage(inFlight.domain, inFlight.durationSeconds);
+          await logTimelineChunk(inFlight);
         }
 
         await updateToolbarBadge();
@@ -170,6 +177,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         });
       } catch (error) {
         console.error('[NudgeThrough] Error handling GET_LIVE_USAGE:', error);
+        sendResponse({ success: false, error: error.message });
+      }
+    })();
+    return true;
+  }
+
+  // Get Recent Timeline Chunks for AI Evaluation (Milestone 15)
+  if (message.type === 'GET_RECENT_TIMELINE') {
+    (async () => {
+      try {
+        const lookbackMs = typeof message.lookbackMs === 'number' ? message.lookbackMs : (10 * 60 * 1000);
+        const chunks = await getRecentTimelineChunks(lookbackMs);
+        sendResponse({ success: true, chunks });
+      } catch (error) {
+        console.error('[NudgeThrough] Error getting recent timeline:', error);
         sendResponse({ success: false, error: error.message });
       }
     })();
@@ -219,6 +241,7 @@ async function handleTab(tab) {
 
   if (completedSession) {
     await recordDomainUsage(completedSession.domain, completedSession.durationSeconds);
+    await logTimelineChunk(completedSession);
     await updateToolbarBadge();
   }
 }

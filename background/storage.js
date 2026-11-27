@@ -1,9 +1,11 @@
 /**
- * Persistence layer for NudgeThrough with Session Re-unification (Milestone 11).
- * Wraps chrome.storage.local with daily buckets and clean async methods.
+ * Persistence layer for NudgeThrough with Timeline Logging (Milestone 15).
+ * Wraps chrome.storage.local with daily buckets and rolling chronological session chunks.
  */
 
 const DEFAULT_CUTOFF_HOUR = 4; // 4:00 AM default for night owls
+const TIMELINE_STORAGE_KEY = 'timeline_recent_chunks';
+const MAX_TIMELINE_AGE_MS = 48 * 60 * 60 * 1000; // Keep last 48 hours of rolling chunks
 
 /**
  * Formats any Date object into a pure calendar key (usage_YYYY-MM-DD)
@@ -50,9 +52,6 @@ export async function setCutoffHour(hour) {
 /**
  * When the user extends their night cutoff on the fly (e.g. at 3:05 AM moving 3 AM -> 4 AM),
  * re-unifies any early-morning minutes from the new day's bucket back into the night's session!
- * 
- * @param {number} oldCutoff 
- * @param {number} newCutoff 
  */
 export async function mergeEarlyMorningData(oldCutoff, newCutoff) {
   if (newCutoff <= oldCutoff) return false;
@@ -60,7 +59,6 @@ export async function mergeEarlyMorningData(oldCutoff, newCutoff) {
   const now = new Date();
   const currentHour = now.getHours();
 
-  // Only merge if the user is currently in the extended early-morning window
   if (currentHour >= oldCutoff && currentHour < newCutoff) {
     const calendarTodayKey = getCalendarDateKey(now);
     const yesterday = new Date(now);
@@ -75,12 +73,10 @@ export async function mergeEarlyMorningData(oldCutoff, newCutoff) {
       const hasEarlyData = Object.keys(earlyMorningData).length > 0;
 
       if (hasEarlyData) {
-        // Merge early morning minutes back into the evening session
         for (const [domain, seconds] of Object.entries(earlyMorningData)) {
           eveningSessionData[domain] = (eveningSessionData[domain] || 0) + seconds;
         }
 
-        // Save re-unified evening session and remove the early morning bucket
         await chrome.storage.local.set({ [calendarYesterdayKey]: eveningSessionData });
         await chrome.storage.local.remove(calendarTodayKey);
 
@@ -100,14 +96,12 @@ export async function mergeEarlyMorningData(oldCutoff, newCutoff) {
 
 /**
  * Returns the logical date key based on user's cutoff hour.
- * (e.g. at 2:00 AM with a 4 AM cutoff, date is still yesterday's date).
  * @returns {Promise<string>}
  */
 export async function getTodayKey() {
   const cutoff = await getCutoffHour();
   const now = new Date();
 
-  // If local time is before the cutoff hour, treat it as yesterday's session!
   if (now.getHours() < cutoff) {
     now.setDate(now.getDate() - 1);
   }
@@ -132,7 +126,6 @@ export async function getTodayUsage() {
 
 /**
  * Atomically increments the active duration for a given domain today.
- * 
  * @param {string} domain 
  * @param {number} durationSeconds 
  * @returns {Promise<number>}
@@ -161,14 +154,81 @@ export async function recordDomainUsage(domain, durationSeconds) {
 }
 
 /**
+ * Logs a discrete chronological session chunk to the rolling timeline buffer (Milestone 15).
+ * Automatically prunes chunks older than 48 hours to maintain a lightweight storage footprint.
+ * 
+ * @param {{ domain: string, start?: number, end?: number, durationSeconds: number }} chunk 
+ */
+export async function logTimelineChunk(chunk) {
+  if (!chunk || !chunk.domain || !chunk.durationSeconds || chunk.durationSeconds <= 0) {
+    return;
+  }
+
+  // Filter out internal browser pages from the AI timeline
+  if (chunk.domain.startsWith('chrome://') || chunk.domain.startsWith('chrome-extension://')) {
+    return;
+  }
+
+  const now = Date.now();
+  const start = chunk.start || (now - (chunk.durationSeconds * 1000));
+  const end = chunk.end || now;
+
+  const newEntry = {
+    domain: chunk.domain,
+    start,
+    end,
+    durationSeconds: chunk.durationSeconds
+  };
+
+  try {
+    const result = await chrome.storage.local.get(TIMELINE_STORAGE_KEY);
+    const timeline = Array.isArray(result[TIMELINE_STORAGE_KEY]) ? result[TIMELINE_STORAGE_KEY] : [];
+
+    timeline.push(newEntry);
+
+    // Prune entries older than MAX_TIMELINE_AGE_MS (48 hours)
+    const purgeCutoff = now - MAX_TIMELINE_AGE_MS;
+    const prunedTimeline = timeline.filter(item => item.end >= purgeCutoff);
+
+    await chrome.storage.local.set({ [TIMELINE_STORAGE_KEY]: prunedTimeline });
+
+    console.log(
+      `[NudgeThrough] 📜 Timeline logged: ${chunk.domain} for ${chunk.durationSeconds}s. Total stored chunks: ${prunedTimeline.length}`
+    );
+  } catch (error) {
+    console.error('[NudgeThrough] Failed to log timeline chunk:', error);
+  }
+}
+
+/**
+ * Retrieves timeline chunks within a given lookback window (default: last 10 minutes).
+ * This is the exact dataset fed into the V1 AI Focus Coach!
+ * 
+ * @param {number} lookbackMs - Milliseconds to look back from now (e.g. 10 * 60 * 1000)
+ * @returns {Promise<Array<{ domain: string, start: number, end: number, durationSeconds: number }>>}
+ */
+export async function getRecentTimelineChunks(lookbackMs = 10 * 60 * 1000) {
+  try {
+    const result = await chrome.storage.local.get(TIMELINE_STORAGE_KEY);
+    const timeline = Array.isArray(result[TIMELINE_STORAGE_KEY]) ? result[TIMELINE_STORAGE_KEY] : [];
+    const sinceTimestamp = Date.now() - lookbackMs;
+
+    return timeline.filter(item => item.end >= sinceTimestamp);
+  } catch (error) {
+    console.error('[NudgeThrough] Failed to read recent timeline chunks:', error);
+    return [];
+  }
+}
+
+/**
  * Clears today's usage dictionary from storage
  * @returns {Promise<boolean>}
  */
 export async function clearTodayUsage() {
   const key = await getTodayKey();
   try {
-    await chrome.storage.local.remove(key);
-    console.log(`[NudgeThrough] 🗑️ Cleared today's usage data (${key})`);
+    await chrome.storage.local.remove([key, TIMELINE_STORAGE_KEY]);
+    console.log(`[NudgeThrough] 🗑️ Cleared today's usage and timeline buffer`);
     return true;
   } catch (error) {
     console.error('[NudgeThrough] Failed to clear today usage:', error);
