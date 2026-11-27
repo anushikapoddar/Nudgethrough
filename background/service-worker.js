@@ -2,10 +2,42 @@ import { extractDomain } from '../utils/url-parser.js';
 import { transitionToDomain, pauseTracking, flushCurrentSession, getCurrentSession, resetCurrentSessionTimer, isCurrentTab } from './tracker.js';
 import { recordDomainUsage, getTodayUsage, clearTodayUsage, setCutoffHour, mergeEarlyMorningData } from './storage.js';
 
-console.log('[NudgeThrough] Background service worker initialized with Session Re-unification.');
+console.log('[NudgeThrough] Background service worker initialized with Toolbar Badge.');
 
 // 60 seconds detection interval supported by Chrome
 chrome.idle.setDetectionInterval(60);
+
+// Initialize badge on startup
+updateToolbarBadge();
+
+/**
+ * Updates the extension toolbar badge with concise active time today (Milestone 12)
+ */
+export async function updateToolbarBadge() {
+  try {
+    const todayUsage = await getTodayUsage();
+    
+    // Filter out internal browser pages so only real web browsing is counted
+    const totalSeconds = Object.entries(todayUsage)
+      .filter(([domain]) => !domain.startsWith('chrome://') && !domain.startsWith('chrome-extension://'))
+      .reduce((sum, [, sec]) => sum + sec, 0);
+
+    let badgeText = '';
+
+    if (totalSeconds >= 3600) {
+      const hours = (totalSeconds / 3600).toFixed(1);
+      badgeText = hours.endsWith('.0') ? `${Math.floor(totalSeconds / 3600)}h` : `${hours}h`;
+    } else if (totalSeconds >= 60) {
+      badgeText = `${Math.floor(totalSeconds / 60)}m`;
+    }
+
+    await chrome.action.setBadgeText({ text: badgeText });
+    await chrome.action.setBadgeBackgroundColor({ color: '#6366f1' });
+    await chrome.action.setBadgeTextColor({ color: '#ffffff' });
+  } catch (error) {
+    console.error('[NudgeThrough] Error updating toolbar badge:', error);
+  }
+}
 
 /**
  * Handle Tab Activation
@@ -37,6 +69,7 @@ chrome.tabs.onRemoved.addListener(async (tabId, removeInfo) => {
     const completedSession = pauseTracking();
     if (completedSession) {
       await recordDomainUsage(completedSession.domain, completedSession.durationSeconds);
+      await updateToolbarBadge();
     }
 
     if (!removeInfo.isWindowClosing) {
@@ -61,6 +94,7 @@ chrome.windows.onFocusChanged.addListener(async (windowId) => {
     const completedSession = pauseTracking();
     if (completedSession) {
       await recordDomainUsage(completedSession.domain, completedSession.durationSeconds);
+      await updateToolbarBadge();
     }
   } else {
     try {
@@ -86,6 +120,7 @@ chrome.idle.onStateChanged.addListener(async (newState) => {
     const completedSession = pauseTracking();
     if (completedSession) {
       await recordDomainUsage(completedSession.domain, completedSession.durationSeconds);
+      await updateToolbarBadge();
     }
   } else if (newState === 'active') {
     console.log('[NudgeThrough] ⚡️ User active again. Resuming tracking on current tab.');
@@ -123,6 +158,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           await recordDomainUsage(inFlight.domain, inFlight.durationSeconds);
         }
 
+        await updateToolbarBadge();
+
         const todayUsage = await getTodayUsage();
         const current = getCurrentSession();
 
@@ -144,6 +181,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       try {
         await clearTodayUsage();
         resetCurrentSessionTimer();
+        await chrome.action.setBadgeText({ text: '' });
         sendResponse({ success: true });
       } catch (error) {
         console.error('[NudgeThrough] Error resetting today data:', error);
@@ -153,13 +191,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
-  // Handle Cutoff Change with Session Re-unification (Milestone 11)
   if (message.type === 'UPDATE_CUTOFF') {
     (async () => {
       try {
         const { oldCutoff, newCutoff } = message;
         await mergeEarlyMorningData(oldCutoff, newCutoff);
         await setCutoffHour(newCutoff);
+        await updateToolbarBadge();
         sendResponse({ success: true });
       } catch (error) {
         console.error('[NudgeThrough] Error updating cutoff:', error);
@@ -181,5 +219,6 @@ async function handleTab(tab) {
 
   if (completedSession) {
     await recordDomainUsage(completedSession.domain, completedSession.durationSeconds);
+    await updateToolbarBadge();
   }
 }
