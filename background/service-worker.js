@@ -16,7 +16,7 @@ import {
   setAIConfig,
   clearAIConfig
 } from './storage.js';
-import { testAIConnection } from '../utils/ai-client.js';
+import { testAIConnection, evaluateTimelineSession } from '../utils/ai-client.js';
 
 console.log('[NudgeThrough] Background service worker initialized with Timeline & Focus Engine (V1).');
 
@@ -35,6 +35,7 @@ globalThis.triggerHeartbeatEvaluation = () => evaluateHeartbeat(true);
 globalThis.getAIConfig = getAIConfig;
 globalThis.setAIConfig = setAIConfig;
 globalThis.testAIConnection = testAIConnection;
+globalThis.evaluateTimelineSession = evaluateTimelineSession;
 
 // 60 seconds detection interval supported by Chrome
 chrome.idle.setDetectionInterval(60);
@@ -135,7 +136,22 @@ export async function evaluateHeartbeat(isManualTrigger = false) {
     console.log('[NudgeThrough] (No external websites visited in this window)');
   }
 
-  return payload;
+  // Evaluate with Hybrid AI Engine (Milestone 19)
+  const aiConfig = await getAIConfig();
+  const aiDecision = await evaluateTimelineSession(payload, aiConfig);
+
+  console.log(
+    `[NudgeThrough] 🤖 AI Coach Decision [${aiDecision.engine_used}]:\n` +
+    `   • Status: ${aiDecision.status.toUpperCase()} (Score: ${aiDecision.alignment_score}%)\n` +
+    `   • Nudge Warranted: ${aiDecision.nudge_warranted ? 'YES 🔔' : 'NO 🟢'}\n` +
+    `   • Reasoning: ${aiDecision.reasoning}\n` +
+    `   • Message: "${aiDecision.nudge_message}"`
+  );
+
+  return {
+    ...payload,
+    aiDecision
+  };
 }
 
 /**

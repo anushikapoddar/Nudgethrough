@@ -37,25 +37,32 @@
       <div class="settings-header">
         <div class="settings-title-row">
           <span class="settings-icon">🤖</span>
-          <h3 class="settings-title">AI Focus Coach (BYOK)</h3>
+          <h3 class="settings-title">AI Focus Engine</h3>
         </div>
         <button type="button" class="close-settings-btn" id="close-settings-btn" title="Close Settings">&times;</button>
       </div>
 
       <div class="settings-body">
-        <!-- Provider Select -->
+        <!-- Engine Selection -->
         <div class="form-group">
-          <label class="form-label" for="ai-provider-select">AI Provider</label>
+          <label class="form-label" for="ai-provider-select">Intelligence Engine</label>
           <div class="settings-select-wrapper">
             <select id="ai-provider-select" class="settings-select">
-              <option value="gemini" selected>Google Gemini (Free Tier / Recommended)</option>
-              <option value="openai">OpenAI (GPT-4o Mini)</option>
+              <option value="local" selected>⚡ On-Device AI (Local &amp; Free)</option>
+              <option value="gemini">Google Gemini (Custom Key)</option>
+              <option value="openai">OpenAI (Custom Key)</option>
             </select>
           </div>
         </div>
 
-        <!-- API Key Input -->
-        <div class="form-group">
+        <!-- Local Engine Banner (Shown by default) -->
+        <div class="local-engine-banner" id="local-engine-banner">
+          <div class="banner-title">⚡ 100% Free &amp; Private</div>
+          <div class="banner-desc">Runs locally on your computer with zero setup, zero API keys, and zero data leaving your browser.</div>
+        </div>
+
+        <!-- Cloud Key Section (Only shown when Gemini/OpenAI selected) -->
+        <div class="form-group" id="cloud-key-section" style="display: none;">
           <div class="form-label-row">
             <label class="form-label" for="ai-key-input">API Key</label>
             <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener" class="get-key-link" id="get-key-link">Get Free Gemini Key ↗</a>
@@ -78,7 +85,7 @@
 
         <!-- Action Buttons -->
         <div class="settings-actions">
-          <button type="button" class="test-key-btn" id="test-key-btn">
+          <button type="button" class="test-key-btn" id="test-key-btn" style="display: none;">
             <span class="btn-text">Test Key</span>
           </button>
           <button type="button" class="save-settings-btn" id="save-settings-btn">

@@ -350,10 +350,10 @@ export async function endFocusSession(status = 'completed') {
 
 const AI_CONFIG_KEY = 'settings_aiConfig';
 const DEFAULT_AI_CONFIG = {
-  provider: 'gemini',
+  provider: 'local',
   apiKey: '',
-  model: 'gemini-1.5-flash',
-  isValidated: false
+  model: 'local-hybrid',
+  isValidated: true
 };
 
 /**

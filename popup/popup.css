@@ -213,6 +213,28 @@ body::-webkit-scrollbar-thumb {
   gap: 9px;
 }
 
+.local-engine-banner {
+  background: rgba(99, 102, 241, 0.1);
+  border: 1px solid rgba(99, 102, 241, 0.3);
+  border-radius: 6px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.local-engine-banner .banner-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: #a5b4fc;
+}
+
+.local-engine-banner .banner-desc {
+  font-size: 10px;
+  color: #8b949e;
+  line-height: 1.4;
+}
+
 .form-group {
   display: flex;
   flex-direction: column;

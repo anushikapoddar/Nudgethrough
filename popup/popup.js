@@ -80,18 +80,35 @@ async function initSettingsUI() {
   const feedbackEl = document.getElementById('test-feedback');
   const getKeyLink = document.getElementById('get-key-link');
   const settingsDot = document.getElementById('settings-dot');
+  const localBanner = document.getElementById('local-engine-banner');
+  const cloudKeySection = document.getElementById('cloud-key-section');
 
   if (!settingsBtn || !drawerEl) return;
 
-  // Helper to update Get Key Link
-  const updateProviderLink = (provider) => {
-    if (!getKeyLink) return;
-    if (provider === 'gemini') {
-      getKeyLink.href = 'https://aistudio.google.com/app/apikey';
-      getKeyLink.textContent = 'Get Free Gemini Key ↗';
+  // Helper to update UI based on selected engine
+  const applyProviderVisibility = (provider) => {
+    if (provider === 'local') {
+      if (localBanner) localBanner.style.display = 'flex';
+      if (cloudKeySection) cloudKeySection.style.display = 'none';
+      if (testKeyBtn) testKeyBtn.style.display = 'none';
+      if (settingsDot) settingsDot.style.display = 'block';
     } else {
-      getKeyLink.href = 'https://platform.openai.com/api-keys';
-      getKeyLink.textContent = 'Get OpenAI Key ↗';
+      if (localBanner) localBanner.style.display = 'none';
+      if (cloudKeySection) cloudKeySection.style.display = 'flex';
+      if (testKeyBtn) testKeyBtn.style.display = 'inline-block';
+      if (settingsDot) {
+        settingsDot.style.display = (keyInput && keyInput.value.trim()) ? 'block' : 'none';
+      }
+
+      if (getKeyLink) {
+        if (provider === 'gemini') {
+          getKeyLink.href = 'https://aistudio.google.com/app/apikey';
+          getKeyLink.textContent = 'Get Free Gemini Key ↗';
+        } else {
+          getKeyLink.href = 'https://platform.openai.com/api-keys';
+          getKeyLink.textContent = 'Get OpenAI Key ↗';
+        }
+      }
     }
   };
 
@@ -109,19 +126,20 @@ async function initSettingsUI() {
     const config = response && response.config ? response.config : null;
 
     if (config) {
-      if (providerSelect && config.provider) {
-        providerSelect.value = config.provider;
-        updateProviderLink(config.provider);
+      const activeProvider = config.provider || 'local';
+      if (providerSelect) {
+        providerSelect.value = activeProvider;
       }
       if (keyInput && config.apiKey) {
         keyInput.value = config.apiKey;
       }
-      if (settingsDot) {
-        settingsDot.style.display = config.apiKey ? 'block' : 'none';
-      }
+      applyProviderVisibility(activeProvider);
+    } else {
+      applyProviderVisibility('local');
     }
   } catch (error) {
     console.debug('[NudgeThrough] Loading initial AI config:', error);
+    applyProviderVisibility('local');
   }
 
   // 2. Toggle drawer open/close
@@ -140,7 +158,7 @@ async function initSettingsUI() {
   // 3. Provider changed
   if (providerSelect) {
     providerSelect.addEventListener('change', (e) => {
-      updateProviderLink(e.target.value);
+      applyProviderVisibility(e.target.value);
       if (feedbackEl) feedbackEl.style.display = 'none';
     });
   }
@@ -193,7 +211,7 @@ async function initSettingsUI() {
   // 6. Save Settings
   if (saveBtn) {
     saveBtn.addEventListener('click', async () => {
-      const provider = providerSelect ? providerSelect.value : 'gemini';
+      const provider = providerSelect ? providerSelect.value : 'local';
       const apiKey = keyInput ? keyInput.value.trim() : '';
 
       try {
@@ -201,13 +219,14 @@ async function initSettingsUI() {
           type: 'SAVE_AI_CONFIG',
           config: {
             provider,
-            apiKey
+            apiKey: provider === 'local' ? '' : apiKey,
+            isValidated: provider === 'local' ? true : false
           }
         });
 
-        showFeedback('Settings saved successfully!', 'success');
+        showFeedback(provider === 'local' ? 'On-Device AI active!' : 'Settings saved successfully!', 'success');
         if (settingsDot) {
-          settingsDot.style.display = apiKey ? 'block' : 'none';
+          settingsDot.style.display = 'block';
         }
 
         setTimeout(() => {
