@@ -257,6 +257,7 @@ export async function clearTimeline() {
 
 const FOCUS_SESSION_KEY = 'active_focus_session';
 const FOCUS_HISTORY_KEY = 'focus_sessions_history';
+const LAST_DEBRIEF_KEY = 'last_completed_debrief';
 
 /**
  * Starts a new intentional focus session (Milestone 16).
@@ -309,7 +310,7 @@ export async function getActiveFocusSession() {
 
 /**
  * Concludes or cancels the active focus session.
- * Archives the completed session into history.
+ * Compiles rich performance metrics and debrief data (Milestone 21).
  * 
  * @param {'completed' | 'cancelled'} status
  * @returns {Promise<Object | null>}
@@ -323,10 +324,51 @@ export async function endFocusSession(status = 'completed') {
       return null;
     }
 
+    const now = Date.now();
+    const actualDurationMinutes = Math.max(1, Math.round((now - current.startTime) / 60000));
+    
+    // Analyze timeline chunks recorded during this specific session
+    const sessionElapsedMs = Math.max(1000, now - current.startTime);
+    const timelineChunks = await getRecentTimelineChunks(sessionElapsedMs);
+
+    const DISTRACTION_SET = new Set([
+      'youtube.com', 'instagram.com', 'x.com', 'twitter.com', 'tiktok.com',
+      'reddit.com', 'netflix.com', 'facebook.com', 'twitch.tv', 'pinterest.com'
+    ]);
+
+    const intentionLower = (current.intention || '').toLowerCase();
+    const allowsVideo = intentionLower.includes('video') || intentionLower.includes('youtube') || intentionLower.includes('tutorial');
+
+    let distractionSeconds = 0;
+    for (const chunk of timelineChunks) {
+      const dom = (chunk.domain || '').toLowerCase();
+      if (DISTRACTION_SET.has(dom)) {
+        if (!(dom === 'youtube.com' && allowsVideo)) {
+          distractionSeconds += chunk.durationSeconds || 0;
+        }
+      }
+    }
+
+    const totalSessionSeconds = actualDurationMinutes * 60;
+    const focusedSeconds = Math.max(0, totalSessionSeconds - distractionSeconds);
+    const focusScore = Math.max(10, Math.min(100, Math.round((focusedSeconds / totalSessionSeconds) * 100)));
+
+    let debriefFeedback = 'Outstanding focus! You stayed locked in and crushed your goal.';
+    if (focusScore < 60) {
+      debriefFeedback = 'Challenging session with some drift. Take a quick breather and reset for your next block!';
+    } else if (focusScore < 85) {
+      debriefFeedback = 'Solid effort! You had a few quick detours but maintained good forward momentum.';
+    }
+
     const completed = {
       ...current,
       status,
-      completedAt: Date.now()
+      completedAt: now,
+      actualDurationMinutes,
+      focusedMinutes: Math.max(0, Math.round(focusedSeconds / 60)),
+      distractedMinutes: Math.round(distractionSeconds / 60),
+      focusScore,
+      debriefFeedback
     };
 
     const history = Array.isArray(result[FOCUS_HISTORY_KEY]) ? result[FOCUS_HISTORY_KEY] : [];
@@ -337,15 +379,39 @@ export async function endFocusSession(status = 'completed') {
       history.splice(0, history.length - 50);
     }
 
-    await chrome.storage.local.set({ [FOCUS_HISTORY_KEY]: history });
+    await chrome.storage.local.set({ 
+      [FOCUS_HISTORY_KEY]: history,
+      [LAST_DEBRIEF_KEY]: completed 
+    });
     await chrome.storage.local.remove(FOCUS_SESSION_KEY);
 
-    console.log(`[NudgeThrough] 🏁 Focus Session ended (${status}): "${current.intention}"`);
+    console.log(`[NudgeThrough] 🏁 Focus Session ended (${status}): "${current.intention}" (Score: ${focusScore}%)`);
     return completed;
   } catch (error) {
     console.error('[NudgeThrough] Error ending focus session:', error);
     return null;
   }
+}
+
+/**
+ * Retrieves the most recent completed session debrief if available.
+ * @returns {Promise<Object | null>}
+ */
+export async function getLastDebrief() {
+  try {
+    const result = await chrome.storage.local.get(LAST_DEBRIEF_KEY);
+    return result[LAST_DEBRIEF_KEY] || null;
+  } catch (error) {
+    console.error('[NudgeThrough] Error reading last debrief:', error);
+    return null;
+  }
+}
+
+/**
+ * Clears the last debrief card state after the user dismisses it.
+ */
+export async function clearLastDebrief() {
+  await chrome.storage.local.remove(LAST_DEBRIEF_KEY);
 }
 
 const AI_CONFIG_KEY = 'settings_aiConfig';

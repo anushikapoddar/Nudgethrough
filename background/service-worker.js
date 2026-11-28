@@ -21,6 +21,8 @@ import {
   startFocusSession,
   getActiveFocusSession,
   endFocusSession,
+  getLastDebrief,
+  clearLastDebrief,
   getAIConfig,
   setAIConfig,
   clearAIConfig
@@ -49,6 +51,8 @@ globalThis.setAIConfig = setAIConfig;
 globalThis.testAIConnection = testAIConnection;
 globalThis.evaluateTimelineSession = evaluateTimelineSession;
 globalThis.deliverFocusNudge = deliverFocusNudge;
+globalThis.getLastDebrief = getLastDebrief;
+globalThis.clearLastDebrief = clearLastDebrief;
 globalThis.testNotification = () => {
   chrome.notifications.create('test_nudge_' + Date.now(), {
     type: 'basic',
@@ -545,6 +549,33 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         sendResponse({ success: true, session });
       } catch (error) {
         console.error('[NudgeThrough] Error ending focus session:', error);
+        sendResponse({ success: false, error: error.message });
+      }
+    })();
+    return true;
+  }
+
+  // Session Debrief (Milestone 21)
+  if (message.type === 'GET_LAST_DEBRIEF') {
+    (async () => {
+      try {
+        const debrief = await getLastDebrief();
+        sendResponse({ success: true, debrief });
+      } catch (error) {
+        console.error('[NudgeThrough] Error getting last debrief:', error);
+        sendResponse({ success: false, error: error.message });
+      }
+    })();
+    return true;
+  }
+
+  if (message.type === 'CLEAR_LAST_DEBRIEF') {
+    (async () => {
+      try {
+        await clearLastDebrief();
+        sendResponse({ success: true });
+      } catch (error) {
+        console.error('[NudgeThrough] Error clearing last debrief:', error);
         sendResponse({ success: false, error: error.message });
       }
     })();

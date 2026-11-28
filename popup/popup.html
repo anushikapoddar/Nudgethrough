@@ -140,7 +140,10 @@
             <span class="focus-pulse-dot"></span>
             <span class="focus-pulse-text">In Focus</span>
           </div>
-          <button type="button" class="end-focus-btn" id="end-focus-btn" title="End Session Early">End Early</button>
+          <div class="active-header-actions">
+            <button type="button" class="finish-focus-btn" id="finish-focus-btn" title="Finish and see Debrief">Finish</button>
+            <button type="button" class="end-focus-btn" id="end-focus-btn" title="Cancel Session">Cancel</button>
+          </div>
         </div>
         <div class="focus-active-intention" id="focus-active-intention">Working on task</div>
         <div class="focus-timer-row">
@@ -150,6 +153,50 @@
         <div class="focus-progress-track">
           <div class="focus-progress-fill" id="focus-progress-fill" style="width: 0%"></div>
         </div>
+      </div>
+
+      <!-- Debrief State: Session Summary (Milestone 21) -->
+      <div class="focus-debrief-card" id="focus-debrief-card" style="display: none;">
+        <div class="debrief-header">
+          <div class="debrief-badge">🎉 Session Debrief</div>
+          <button type="button" class="dismiss-debrief-btn" id="dismiss-debrief-btn" title="Dismiss">&times;</button>
+        </div>
+
+        <div class="debrief-intention" id="debrief-intention">"Build extension"</div>
+
+        <!-- Score Hero -->
+        <div class="debrief-score-hero">
+          <div class="debrief-score-value" id="debrief-score-value">88%</div>
+          <div class="debrief-score-label">Flow Score</div>
+        </div>
+
+        <!-- Stat Grid -->
+        <div class="debrief-stats-grid">
+          <div class="debrief-stat-item">
+            <span class="stat-num" id="debrief-focused-time">22m</span>
+            <span class="stat-lbl">Focused</span>
+          </div>
+          <div class="debrief-stat-divider"></div>
+          <div class="debrief-stat-item">
+            <span class="stat-num" id="debrief-distracted-time">3m</span>
+            <span class="stat-lbl">Distracted</span>
+          </div>
+          <div class="debrief-stat-divider"></div>
+          <div class="debrief-stat-item">
+            <span class="stat-num" id="debrief-duration">25m</span>
+            <span class="stat-lbl">Duration</span>
+          </div>
+        </div>
+
+        <!-- Feedback Quote -->
+        <p class="debrief-feedback" id="debrief-feedback">
+          Outstanding focus! You stayed locked in and crushed your goal.
+        </p>
+
+        <!-- Start Next Button -->
+        <button type="button" class="new-session-btn" id="new-session-btn">
+          Start Next Session
+        </button>
       </div>
     </section>
 

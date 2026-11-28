@@ -329,7 +329,26 @@ function initFocusSessionUI() {
     });
   }
 
-  // End Session handler
+  const finishBtn = document.getElementById('finish-focus-btn');
+  const dismissDebriefBtn = document.getElementById('dismiss-debrief-btn');
+  const newSessionBtn = document.getElementById('new-session-btn');
+
+  // Finish session handler -> Triggers debrief
+  if (finishBtn) {
+    finishBtn.addEventListener('click', async () => {
+      try {
+        await chrome.runtime.sendMessage({
+          type: 'END_FOCUS_SESSION',
+          status: 'completed'
+        });
+        await updateFocusUI();
+      } catch (error) {
+        console.error('[NudgeThrough] Failed to finish focus session:', error);
+      }
+    });
+  }
+
+  // Cancel / End early
   if (endBtn) {
     endBtn.addEventListener('click', async () => {
       try {
@@ -343,6 +362,19 @@ function initFocusSessionUI() {
       }
     });
   }
+
+  // Dismiss Debrief
+  const dismissDebrief = async () => {
+    try {
+      await chrome.runtime.sendMessage({ type: 'CLEAR_LAST_DEBRIEF' });
+      await updateFocusUI();
+    } catch (err) {
+      console.error('[NudgeThrough] Failed to clear debrief:', err);
+    }
+  };
+
+  if (dismissDebriefBtn) dismissDebriefBtn.addEventListener('click', dismissDebrief);
+  if (newSessionBtn) newSessionBtn.addEventListener('click', dismissDebrief);
 }
 
 /**
@@ -352,12 +384,21 @@ function initFocusSessionUI() {
 async function updateFocusUI() {
   const launcherEl = document.getElementById('focus-launcher');
   const activeCardEl = document.getElementById('focus-active-card');
+  const debriefCardEl = document.getElementById('focus-debrief-card');
   const activeIntentionEl = document.getElementById('focus-active-intention');
   const countdownEl = document.getElementById('focus-countdown');
   const durationTagEl = document.getElementById('focus-duration-tag');
   const progressFillEl = document.getElementById('focus-progress-fill');
 
-  if (!launcherEl || !activeCardEl) return;
+  // Debrief elements
+  const debriefIntentionEl = document.getElementById('debrief-intention');
+  const debriefScoreEl = document.getElementById('debrief-score-value');
+  const debriefFocusedEl = document.getElementById('debrief-focused-time');
+  const debriefDistractedEl = document.getElementById('debrief-distracted-time');
+  const debriefDurationEl = document.getElementById('debrief-duration');
+  const debriefFeedbackEl = document.getElementById('debrief-feedback');
+
+  if (!launcherEl || !activeCardEl || !debriefCardEl) return;
 
   try {
     const response = await chrome.runtime.sendMessage({ type: 'GET_FOCUS_SESSION' });
@@ -365,6 +406,7 @@ async function updateFocusUI() {
 
     if (session && session.status === 'active') {
       launcherEl.style.display = 'none';
+      debriefCardEl.style.display = 'none';
       activeCardEl.style.display = 'flex';
 
       activeIntentionEl.textContent = session.intention;
@@ -389,12 +431,32 @@ async function updateFocusUI() {
         const secs = remainingSecs % 60;
         countdownEl.textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
       }
-    } else {
-      launcherEl.style.display = 'flex';
-      activeCardEl.style.display = 'none';
+      return;
     }
+
+    // No active session: Check if a completed debrief is waiting
+    const debriefResponse = await chrome.runtime.sendMessage({ type: 'GET_LAST_DEBRIEF' });
+    const debrief = debriefResponse && debriefResponse.debrief;
+
+    if (debrief) {
+      launcherEl.style.display = 'none';
+      activeCardEl.style.display = 'none';
+      debriefCardEl.style.display = 'flex';
+
+      if (debriefIntentionEl) debriefIntentionEl.textContent = `"${debrief.intention}"`;
+      if (debriefScoreEl) debriefScoreEl.textContent = `${debrief.focusScore}%`;
+      if (debriefFocusedEl) debriefFocusedEl.textContent = `${debrief.focusedMinutes || 0}m`;
+      if (debriefDistractedEl) debriefDistractedEl.textContent = `${debrief.distractedMinutes || 0}m`;
+      if (debriefDurationEl) debriefDurationEl.textContent = `${debrief.actualDurationMinutes || 1}m`;
+      if (debriefFeedbackEl) debriefFeedbackEl.textContent = debrief.debriefFeedback || 'Great work!';
+      return;
+    }
+
+    // Default: Show Launcher
+    launcherEl.style.display = 'flex';
+    activeCardEl.style.display = 'none';
+    debriefCardEl.style.display = 'none';
   } catch (error) {
-    // If background worker is temporarily waking up, retain safe UI state
     console.debug('[NudgeThrough] Syncing focus session state:', error);
   }
 }

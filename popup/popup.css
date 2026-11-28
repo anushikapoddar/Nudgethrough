@@ -608,6 +608,30 @@ body::-webkit-scrollbar-thumb {
   letter-spacing: 0.4px;
 }
 
+.active-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.finish-focus-btn {
+  background-color: rgba(63, 185, 80, 0.15);
+  border: 1px solid rgba(63, 185, 80, 0.4);
+  border-radius: 4px;
+  color: #3fb950;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 7px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  font-family: inherit;
+}
+
+.finish-focus-btn:hover {
+  background-color: rgba(63, 185, 80, 0.25);
+  border-color: #3fb950;
+}
+
 .end-focus-btn {
   background: none;
   border: 1px solid rgba(248, 81, 73, 0.25);
@@ -675,6 +699,149 @@ body::-webkit-scrollbar-thumb {
   background: linear-gradient(90deg, #6366f1, #a855f7);
   border-radius: 2px;
   transition: width 0.3s ease;
+}
+
+/* Debrief State: Card Summary (Milestone 21) */
+.focus-debrief-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  animation: slideDown 0.25s ease;
+}
+
+.debrief-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.debrief-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: #a5b4fc;
+  background-color: rgba(99, 102, 241, 0.15);
+  border: 1px solid rgba(99, 102, 241, 0.35);
+  padding: 2px 8px;
+  border-radius: 10px;
+}
+
+.dismiss-debrief-btn {
+  background: none;
+  border: none;
+  color: #7d8590;
+  font-size: 16px;
+  cursor: pointer;
+  padding: 0 4px;
+  line-height: 1;
+  transition: color 0.15s ease;
+}
+
+.dismiss-debrief-btn:hover {
+  color: #f0f6fc;
+}
+
+.debrief-intention {
+  font-size: 12px;
+  font-weight: 500;
+  color: #f0f6fc;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.debrief-score-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 4px 0;
+}
+
+.debrief-score-value {
+  font-size: 32px;
+  font-weight: 800;
+  color: #ffffff;
+  letter-spacing: -1px;
+  text-shadow: 0 0 16px rgba(99, 102, 241, 0.6);
+  font-variant-numeric: tabular-nums;
+}
+
+.debrief-score-label {
+  font-size: 10px;
+  text-transform: uppercase;
+  color: #8b949e;
+  letter-spacing: 0.5px;
+  font-weight: 600;
+}
+
+.debrief-stats-grid {
+  display: flex;
+  justify-content: space-around;
+  align-items: center;
+  background-color: #0d1117;
+  border: 1px solid #21262d;
+  border-radius: 8px;
+  padding: 8px 6px;
+}
+
+.debrief-stat-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.debrief-stat-item .stat-num {
+  font-size: 13px;
+  font-weight: 700;
+  color: #f0f6fc;
+  font-variant-numeric: tabular-nums;
+}
+
+.debrief-stat-item .stat-lbl {
+  font-size: 9px;
+  color: #8b949e;
+  text-transform: uppercase;
+  font-weight: 500;
+}
+
+.debrief-stat-divider {
+  width: 1px;
+  height: 20px;
+  background-color: #21262d;
+}
+
+.debrief-feedback {
+  font-size: 11px;
+  color: #c9d1d9;
+  line-height: 1.4;
+  text-align: center;
+  font-style: italic;
+  padding: 0 4px;
+}
+
+.new-session-btn {
+  background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
+  border: none;
+  border-radius: 6px;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 7px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  font-family: inherit;
+  box-shadow: 0 2px 6px rgba(99, 102, 241, 0.3);
+}
+
+.new-session-btn:hover {
+  background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%);
+  transform: translateY(-1px);
+}
+
+.new-session-btn:active {
+  transform: translateY(0);
 }
 
 /* Hero Stat Card */
