@@ -49,6 +49,25 @@ globalThis.setAIConfig = setAIConfig;
 globalThis.testAIConnection = testAIConnection;
 globalThis.evaluateTimelineSession = evaluateTimelineSession;
 globalThis.deliverFocusNudge = deliverFocusNudge;
+globalThis.testNotification = () => {
+  chrome.notifications.create('test_nudge_' + Date.now(), {
+    type: 'basic',
+    iconUrl: 'icons/icon-128.png',
+    title: 'NudgeThrough • Test Nudge',
+    message: 'Can you see this notification on your Mac screen?',
+    priority: 2,
+    buttons: [
+      { title: '🚀 Back to Work' },
+      { title: '☕ Take 5m Break' }
+    ]
+  }, (id) => {
+    if (chrome.runtime.lastError) {
+      console.error('[NudgeThrough] Notification Error:', chrome.runtime.lastError.message);
+    } else {
+      console.log('[NudgeThrough] Notification created with ID:', id);
+    }
+  });
+};
 
 // 60 seconds detection interval supported by Chrome
 chrome.idle.setDetectionInterval(60);
@@ -195,25 +214,27 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
 
   const options = {
     type: 'basic',
-    iconUrl: chrome.runtime.getURL('icons/icon-128.png'),
+    iconUrl: 'icons/icon-128.png',
     title: 'NudgeThrough • Focus Coach',
     message: aiDecision.nudge_message || 'Ready to refocus on your goal?',
     priority: 2,
-    requireInteraction: true,
     buttons: [
       { title: '🚀 Back to Work' },
       { title: '☕ Take 5m Break' }
     ]
   };
 
-  try {
-    await chrome.notifications.create(notifId, options);
-    console.log(`[NudgeThrough] 🔔 Focus Nudge Delivered to Desktop! (ID: ${notifId})`);
-    return true;
-  } catch (error) {
-    console.error('[NudgeThrough] Failed to create notification:', error);
-    return false;
-  }
+  return new Promise((resolve) => {
+    chrome.notifications.create(notifId, options, (createdId) => {
+      if (chrome.runtime.lastError) {
+        console.error('[NudgeThrough] Notification failed:', chrome.runtime.lastError.message);
+        resolve(false);
+      } else {
+        console.log(`[NudgeThrough] 🔔 Focus Nudge Delivered to Desktop! (ID: ${createdId})`);
+        resolve(true);
+      }
+    });
+  });
 }
 
 /**
