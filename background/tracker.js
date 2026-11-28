@@ -13,6 +13,27 @@
 /** @type {ActiveSession | null} */
 let currentSession = null;
 
+/** @type {number | null} */
+let lastWorkTabId = null;
+
+/**
+ * Stores the tab ID of the most recent productive/work tab.
+ * @param {number | null} tabId 
+ */
+export function setLastWorkTabId(tabId) {
+  if (typeof tabId === 'number') {
+    lastWorkTabId = tabId;
+  }
+}
+
+/**
+ * Retrieves the tab ID of the most recent productive/work tab.
+ * @returns {number | null}
+ */
+export function getLastWorkTabId() {
+  return lastWorkTabId;
+}
+
 /**
  * Transitions tracking from the current domain to a new domain.
  * If there was an ongoing session, computes and logs elapsed time.

@@ -1,5 +1,14 @@
 import { extractDomain } from '../utils/url-parser.js';
-import { transitionToDomain, pauseTracking, flushCurrentSession, getCurrentSession, resetCurrentSessionTimer, isCurrentTab } from './tracker.js';
+import { 
+  transitionToDomain, 
+  pauseTracking, 
+  flushCurrentSession, 
+  getCurrentSession, 
+  resetCurrentSessionTimer, 
+  isCurrentTab,
+  setLastWorkTabId,
+  getLastWorkTabId
+} from './tracker.js';
 import { 
   recordDomainUsage, 
   getTodayUsage, 
@@ -22,6 +31,9 @@ console.log('[NudgeThrough] Background service worker initialized with Timeline 
 
 const FOCUS_ALARM_NAME = 'focus-eval-alarm';
 const EVALUATION_INTERVAL_MINUTES = 10;
+const NUDGE_COOLDOWN_MS = 3 * 60 * 1000; // 3-minute cooldown between desktop notifications
+let lastNudgeTime = 0;
+const NOTIF_ID_PREFIX = 'nudgethrough_nudge_';
 
 // Expose helpers to DevTools console for debugging
 globalThis.getRecentTimelineChunks = getRecentTimelineChunks;
@@ -36,6 +48,7 @@ globalThis.getAIConfig = getAIConfig;
 globalThis.setAIConfig = setAIConfig;
 globalThis.testAIConnection = testAIConnection;
 globalThis.evaluateTimelineSession = evaluateTimelineSession;
+globalThis.deliverFocusNudge = deliverFocusNudge;
 
 // 60 seconds detection interval supported by Chrome
 chrome.idle.setDetectionInterval(60);
@@ -148,11 +161,125 @@ export async function evaluateHeartbeat(isManualTrigger = false) {
     `   • Message: "${aiDecision.nudge_message}"`
   );
 
+  // Deliver native Chrome Desktop Nudge if warranted (Milestone 20)
+  if (aiDecision.nudge_warranted) {
+    await deliverFocusNudge(aiDecision, isManualTrigger);
+  }
+
   return {
     ...payload,
     aiDecision
   };
 }
+
+/**
+ * Delivers a rich, actionable native Chrome notification to guide the user back on track.
+ * 
+ * @param {Object} aiDecision - Output from evaluateTimelineSession
+ * @param {boolean} isManualTrigger - True if invoked via console test (bypasses cooldown)
+ * @returns {Promise<boolean>}
+ */
+export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
+  if (!aiDecision || !aiDecision.nudge_warranted) {
+    return false;
+  }
+
+  const now = Date.now();
+  if (!isManualTrigger && (now - lastNudgeTime) < NUDGE_COOLDOWN_MS) {
+    console.log('[NudgeThrough] ⏳ Desktop notification suppressed by 3-minute cooldown.');
+    return false;
+  }
+
+  lastNudgeTime = now;
+  const notifId = `${NOTIF_ID_PREFIX}${now}`;
+
+  const options = {
+    type: 'basic',
+    iconUrl: chrome.runtime.getURL('icons/icon-128.png'),
+    title: 'NudgeThrough • Focus Coach',
+    message: aiDecision.nudge_message || 'Ready to refocus on your goal?',
+    priority: 2,
+    requireInteraction: true,
+    buttons: [
+      { title: '🚀 Back to Work' },
+      { title: '☕ Take 5m Break' }
+    ]
+  };
+
+  try {
+    await chrome.notifications.create(notifId, options);
+    console.log(`[NudgeThrough] 🔔 Focus Nudge Delivered to Desktop! (ID: ${notifId})`);
+    return true;
+  } catch (error) {
+    console.error('[NudgeThrough] Failed to create notification:', error);
+    return false;
+  }
+}
+
+/**
+ * Handles clicks on Notification Action Buttons (Milestone 20)
+ */
+chrome.notifications.onButtonClicked.addListener(async (notifId, buttonIndex) => {
+  if (!notifId.startsWith(NOTIF_ID_PREFIX)) return;
+
+  // Button 0: "🚀 Back to Work"
+  if (buttonIndex === 0) {
+    console.log('[NudgeThrough] 🚀 Action clicked: Back to Work');
+    await chrome.notifications.clear(notifId);
+
+    const workTabId = getLastWorkTabId();
+    if (workTabId) {
+      try {
+        const tab = await chrome.tabs.get(workTabId);
+        if (tab) {
+          await chrome.tabs.update(workTabId, { active: true });
+          await chrome.windows.update(tab.windowId, { focused: true });
+          console.log(`[NudgeThrough] 🎯 Switched back to previous work tab: ${tab.url}`);
+          return;
+        }
+      } catch {
+        console.debug('[NudgeThrough] Previous work tab was closed or invalid.');
+      }
+    }
+
+    // Fallback: Focus first non-distraction tab in current window
+    try {
+      const tabs = await chrome.tabs.query({ currentWindow: true });
+      const nonDistraction = tabs.find(t => 
+        t.url && 
+        !t.url.includes('youtube.com') && 
+        !t.url.includes('instagram.com') && 
+        !t.url.includes('x.com') &&
+        !t.url.includes('reddit.com')
+      );
+      if (nonDistraction) {
+        await chrome.tabs.update(nonDistraction.id, { active: true });
+        console.log(`[NudgeThrough] 🎯 Switched back to open tab: ${nonDistraction.url}`);
+      }
+    } catch (err) {
+      console.debug('[NudgeThrough] Tab refocus fallback error:', err);
+    }
+  }
+
+  // Button 1: "☕ Take 5m Break"
+  if (buttonIndex === 1) {
+    console.log('[NudgeThrough] ☕ Action clicked: Take 5m Break');
+    await chrome.notifications.clear(notifId);
+
+    try {
+      const session = await getActiveFocusSession();
+      if (session) {
+        const extendMs = 5 * 60 * 1000;
+        session.endTime += extendMs;
+        session.targetDurationMinutes += 5;
+        await chrome.storage.local.set({ active_focus_session: session });
+        console.log(`[NudgeThrough] ⏱️ Focus session extended by +5m for break (New end: ${new Date(session.endTime).toLocaleTimeString()})`);
+      }
+    } catch (err) {
+      console.error('[NudgeThrough] Failed to extend session for break:', err);
+    }
+  }
+});
 
 /**
  * Listener for Chrome Alarms
@@ -476,6 +603,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 async function handleTab(tab) {
   const domain = tab && tab.url ? extractDomain(tab.url) : null;
   const tabId = tab ? tab.id : null;
+
+  // Track the most recent productive/work tab for one-click refocus nudges
+  const DISTRACTION_SET = new Set(['youtube.com', 'instagram.com', 'x.com', 'twitter.com', 'tiktok.com', 'reddit.com', 'facebook.com', 'netflix.com']);
+  if (domain && !domain.startsWith('chrome://') && !domain.startsWith('chrome-extension://') && !DISTRACTION_SET.has(domain)) {
+    setLastWorkTabId(tabId);
+  }
+
   const completedSession = transitionToDomain(domain, tabId);
 
   if (completedSession) {
