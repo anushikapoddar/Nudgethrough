@@ -348,6 +348,65 @@ export async function endFocusSession(status = 'completed') {
   }
 }
 
+const AI_CONFIG_KEY = 'settings_aiConfig';
+const DEFAULT_AI_CONFIG = {
+  provider: 'gemini',
+  apiKey: '',
+  model: 'gemini-1.5-flash',
+  isValidated: false
+};
+
+/**
+ * Retrieves the current AI provider configuration.
+ * @returns {Promise<{ provider: 'gemini' | 'openai', apiKey: string, model: string, isValidated: boolean }>}
+ */
+export async function getAIConfig() {
+  try {
+    const result = await chrome.storage.local.get(AI_CONFIG_KEY);
+    return result[AI_CONFIG_KEY] ? { ...DEFAULT_AI_CONFIG, ...result[AI_CONFIG_KEY] } : { ...DEFAULT_AI_CONFIG };
+  } catch (error) {
+    console.error('[NudgeThrough] Error loading AI config:', error);
+    return { ...DEFAULT_AI_CONFIG };
+  }
+}
+
+/**
+ * Persists the AI configuration securely in local storage.
+ * @param {{ provider: string, apiKey: string, model?: string, isValidated?: boolean }} config 
+ * @returns {Promise<boolean>}
+ */
+export async function setAIConfig(config) {
+  try {
+    const current = await getAIConfig();
+    const updated = {
+      ...current,
+      ...config,
+      apiKey: (config.apiKey || '').trim()
+    };
+    await chrome.storage.local.set({ [AI_CONFIG_KEY]: updated });
+    console.log(`[NudgeThrough] 🤖 AI Configuration saved for provider: ${updated.provider} (Validated: ${updated.isValidated})`);
+    return true;
+  } catch (error) {
+    console.error('[NudgeThrough] Error saving AI config:', error);
+    return false;
+  }
+}
+
+/**
+ * Clears the stored AI configuration.
+ * @returns {Promise<boolean>}
+ */
+export async function clearAIConfig() {
+  try {
+    await chrome.storage.local.remove(AI_CONFIG_KEY);
+    console.log('[NudgeThrough] 🗑️ AI configuration cleared.');
+    return true;
+  } catch (error) {
+    console.error('[NudgeThrough] Error clearing AI config:', error);
+    return false;
+  }
+}
+
 /**
  * Clears today's usage dictionary from storage
  * @returns {Promise<boolean>}

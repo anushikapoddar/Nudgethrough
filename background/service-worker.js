@@ -11,8 +11,12 @@ import {
   clearTimeline,
   startFocusSession,
   getActiveFocusSession,
-  endFocusSession
+  endFocusSession,
+  getAIConfig,
+  setAIConfig,
+  clearAIConfig
 } from './storage.js';
+import { testAIConnection } from '../utils/ai-client.js';
 
 console.log('[NudgeThrough] Background service worker initialized with Timeline & Focus Engine (V1).');
 
@@ -28,6 +32,9 @@ globalThis.endFocusSession = endFocusSession;
 globalThis.startHeartbeatAlarm = startHeartbeatAlarm;
 globalThis.stopHeartbeatAlarm = stopHeartbeatAlarm;
 globalThis.triggerHeartbeatEvaluation = () => evaluateHeartbeat(true);
+globalThis.getAIConfig = getAIConfig;
+globalThis.setAIConfig = setAIConfig;
+globalThis.testAIConnection = testAIConnection;
 
 // 60 seconds detection interval supported by Chrome
 chrome.idle.setDetectionInterval(60);
@@ -375,6 +382,55 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       } catch (error) {
         console.error('[NudgeThrough] Error ending focus session:', error);
         sendResponse({ success: false, error: error.message });
+      }
+    })();
+    return true;
+  }
+
+  // AI Configuration & Key Testing (Milestone 18)
+  if (message.type === 'GET_AI_CONFIG') {
+    (async () => {
+      try {
+        const config = await getAIConfig();
+        sendResponse({ success: true, config });
+      } catch (error) {
+        console.error('[NudgeThrough] Error getting AI config:', error);
+        sendResponse({ success: false, error: error.message });
+      }
+    })();
+    return true;
+  }
+
+  if (message.type === 'SAVE_AI_CONFIG') {
+    (async () => {
+      try {
+        const success = await setAIConfig(message.config);
+        sendResponse({ success });
+      } catch (error) {
+        console.error('[NudgeThrough] Error saving AI config:', error);
+        sendResponse({ success: false, error: error.message });
+      }
+    })();
+    return true;
+  }
+
+  if (message.type === 'TEST_AI_KEY') {
+    (async () => {
+      try {
+        const result = await testAIConnection(message.provider, message.apiKey, message.model);
+        if (result.success) {
+          // If connection was successful, automatically flag isValidated in storage
+          await setAIConfig({
+            provider: message.provider,
+            apiKey: message.apiKey,
+            model: message.model,
+            isValidated: true
+          });
+        }
+        sendResponse(result);
+      } catch (error) {
+        console.error('[NudgeThrough] Error testing AI connection:', error);
+        sendResponse({ success: false, message: error.message });
       }
     })();
     return true;

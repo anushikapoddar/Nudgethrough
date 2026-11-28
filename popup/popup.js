@@ -7,6 +7,9 @@ let currentCutoff = 4;
 let selectedDurationMinutes = 25;
 
 document.addEventListener('DOMContentLoaded', async () => {
+  // Wire up AI Settings Drawer (Milestone 18)
+  await initSettingsUI();
+
   // Wire up Focus Session controls (Milestone 16)
   initFocusSessionUI();
 
@@ -61,6 +64,161 @@ window.addEventListener('unload', () => {
     clearInterval(refreshInterval);
   }
 });
+
+/**
+ * Initializes listeners and state for AI Settings Drawer (Milestone 18)
+ */
+async function initSettingsUI() {
+  const settingsBtn = document.getElementById('settings-btn');
+  const drawerEl = document.getElementById('settings-drawer');
+  const closeBtn = document.getElementById('close-settings-btn');
+  const providerSelect = document.getElementById('ai-provider-select');
+  const keyInput = document.getElementById('ai-key-input');
+  const toggleEyeBtn = document.getElementById('toggle-eye-btn');
+  const testKeyBtn = document.getElementById('test-key-btn');
+  const saveBtn = document.getElementById('save-settings-btn');
+  const feedbackEl = document.getElementById('test-feedback');
+  const getKeyLink = document.getElementById('get-key-link');
+  const settingsDot = document.getElementById('settings-dot');
+
+  if (!settingsBtn || !drawerEl) return;
+
+  // Helper to update Get Key Link
+  const updateProviderLink = (provider) => {
+    if (!getKeyLink) return;
+    if (provider === 'gemini') {
+      getKeyLink.href = 'https://aistudio.google.com/app/apikey';
+      getKeyLink.textContent = 'Get Free Gemini Key ↗';
+    } else {
+      getKeyLink.href = 'https://platform.openai.com/api-keys';
+      getKeyLink.textContent = 'Get OpenAI Key ↗';
+    }
+  };
+
+  // Helper to show feedback banner
+  const showFeedback = (text, type = 'info') => {
+    if (!feedbackEl) return;
+    feedbackEl.textContent = text;
+    feedbackEl.className = `test-feedback is-${type}`;
+    feedbackEl.style.display = 'block';
+  };
+
+  // 1. Load initial saved config
+  try {
+    const response = await chrome.runtime.sendMessage({ type: 'GET_AI_CONFIG' });
+    const config = response && response.config ? response.config : null;
+
+    if (config) {
+      if (providerSelect && config.provider) {
+        providerSelect.value = config.provider;
+        updateProviderLink(config.provider);
+      }
+      if (keyInput && config.apiKey) {
+        keyInput.value = config.apiKey;
+      }
+      if (settingsDot) {
+        settingsDot.style.display = config.apiKey ? 'block' : 'none';
+      }
+    }
+  } catch (error) {
+    console.debug('[NudgeThrough] Loading initial AI config:', error);
+  }
+
+  // 2. Toggle drawer open/close
+  settingsBtn.addEventListener('click', () => {
+    const isClosed = drawerEl.style.display === 'none' || drawerEl.style.display === '';
+    drawerEl.style.display = isClosed ? 'flex' : 'none';
+    if (feedbackEl) feedbackEl.style.display = 'none';
+  });
+
+  if (closeBtn) {
+    closeBtn.addEventListener('click', () => {
+      drawerEl.style.display = 'none';
+    });
+  }
+
+  // 3. Provider changed
+  if (providerSelect) {
+    providerSelect.addEventListener('change', (e) => {
+      updateProviderLink(e.target.value);
+      if (feedbackEl) feedbackEl.style.display = 'none';
+    });
+  }
+
+  // 4. Toggle password visibility
+  if (toggleEyeBtn && keyInput) {
+    toggleEyeBtn.addEventListener('click', () => {
+      const isPassword = keyInput.type === 'password';
+      keyInput.type = isPassword ? 'text' : 'password';
+      toggleEyeBtn.textContent = isPassword ? '🙈' : '👁️';
+    });
+  }
+
+  // 5. Test Key Connection
+  if (testKeyBtn) {
+    testKeyBtn.addEventListener('click', async () => {
+      const provider = providerSelect ? providerSelect.value : 'gemini';
+      const apiKey = keyInput ? keyInput.value.trim() : '';
+
+      if (!apiKey) {
+        showFeedback('Please enter an API key first.', 'error');
+        keyInput?.focus();
+        return;
+      }
+
+      showFeedback(`Testing connection to ${provider}...`, 'loading');
+      testKeyBtn.disabled = true;
+
+      try {
+        const result = await chrome.runtime.sendMessage({
+          type: 'TEST_AI_KEY',
+          provider,
+          apiKey
+        });
+
+        if (result && result.success) {
+          showFeedback(result.message || 'Connected successfully!', 'success');
+          if (settingsDot) settingsDot.style.display = 'block';
+        } else {
+          showFeedback(result?.message || 'Connection failed. Check your key.', 'error');
+        }
+      } catch (err) {
+        showFeedback(`Error: ${err.message}`, 'error');
+      } finally {
+        testKeyBtn.disabled = false;
+      }
+    });
+  }
+
+  // 6. Save Settings
+  if (saveBtn) {
+    saveBtn.addEventListener('click', async () => {
+      const provider = providerSelect ? providerSelect.value : 'gemini';
+      const apiKey = keyInput ? keyInput.value.trim() : '';
+
+      try {
+        await chrome.runtime.sendMessage({
+          type: 'SAVE_AI_CONFIG',
+          config: {
+            provider,
+            apiKey
+          }
+        });
+
+        showFeedback('Settings saved successfully!', 'success');
+        if (settingsDot) {
+          settingsDot.style.display = apiKey ? 'block' : 'none';
+        }
+
+        setTimeout(() => {
+          drawerEl.style.display = 'none';
+        }, 600);
+      } catch (err) {
+        showFeedback(`Failed to save: ${err.message}`, 'error');
+      }
+    });
+  }
+}
 
 /**
  * Initializes listeners for Focus Session Launcher and Active View

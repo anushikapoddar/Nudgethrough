@@ -17,11 +17,76 @@
           <span class="version">v0.1.0</span>
         </div>
       </div>
-      <div class="status-badge">
-        <span class="status-dot"></span>
-        <span class="status-text">Tracking</span>
+      <div class="header-right">
+        <button type="button" class="settings-btn" id="settings-btn" title="AI Settings">
+          <svg class="gear-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+          <span class="settings-dot" id="settings-dot" style="display: none;"></span>
+        </button>
+        <div class="status-badge">
+          <span class="status-dot"></span>
+          <span class="status-text">Tracking</span>
+        </div>
       </div>
     </header>
+
+    <!-- AI Settings Drawer (Milestone 18) -->
+    <section class="settings-drawer" id="settings-drawer" style="display: none;">
+      <div class="settings-header">
+        <div class="settings-title-row">
+          <span class="settings-icon">🤖</span>
+          <h3 class="settings-title">AI Focus Coach (BYOK)</h3>
+        </div>
+        <button type="button" class="close-settings-btn" id="close-settings-btn" title="Close Settings">&times;</button>
+      </div>
+
+      <div class="settings-body">
+        <!-- Provider Select -->
+        <div class="form-group">
+          <label class="form-label" for="ai-provider-select">AI Provider</label>
+          <div class="settings-select-wrapper">
+            <select id="ai-provider-select" class="settings-select">
+              <option value="gemini" selected>Google Gemini (Free Tier / Recommended)</option>
+              <option value="openai">OpenAI (GPT-4o Mini)</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- API Key Input -->
+        <div class="form-group">
+          <div class="form-label-row">
+            <label class="form-label" for="ai-key-input">API Key</label>
+            <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener" class="get-key-link" id="get-key-link">Get Free Gemini Key ↗</a>
+          </div>
+          <div class="key-input-wrapper">
+            <input 
+              type="password" 
+              id="ai-key-input" 
+              class="settings-input" 
+              placeholder="Paste your API key here" 
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <button type="button" class="toggle-eye-btn" id="toggle-eye-btn" title="Show / Hide API Key">👁️</button>
+          </div>
+        </div>
+
+        <!-- Test Connection Feedback Message -->
+        <div class="test-feedback" id="test-feedback" style="display: none;"></div>
+
+        <!-- Action Buttons -->
+        <div class="settings-actions">
+          <button type="button" class="test-key-btn" id="test-key-btn">
+            <span class="btn-text">Test Key</span>
+          </button>
+          <button type="button" class="save-settings-btn" id="save-settings-btn">
+            Save
+          </button>
+        </div>
+      </div>
+    </section>
 
     <!-- Focus Session Section (Milestone 16) -->
     <section class="focus-section" id="focus-section">
