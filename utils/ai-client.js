@@ -72,11 +72,12 @@ Recent Timeline Chunks (with page/video titles):
 ${JSON.stringify(payload.timelineChunks, null, 2)}
 
 Instructions:
-1. Examine BOTH the domain and the page/video title for each chunk.
-2. Differentiate educational vs entertainment content:
-   - For YouTube or media sites: if the video title relates to work, coding, tutorials, or study (e.g. "React Tutorial", "Lofi focus music"), it is ALIGNED.
-   - If the video or page title is purely entertainment, series, gaming, or trailers (e.g. "Bridgerton", "Gameplay", "Movie Trailer", "Comedy"), it is a DISTRACTION.
-3. If the user spent over 60 seconds on an unrelated distraction, set nudge_warranted to true.
+1. Examine BOTH the domain and the specific page/video title for each chunk.
+2. CRITICAL VIDEO RELEVANCE RULE:
+   - Do NOT mark YouTube videos as aligned merely because the user's goal contains words like "video", "watch", or "youtube".
+   - The SPECIFIC video title must directly match the specific subject topic of the goal.
+   - For example: if the goal is "Watch video editing tutorials", watching cooking/food recipes, gaming, or general science videos is an unrelated DISTRACTION.
+3. If the user spent over 60 seconds on an unrelated video or distraction, set nudge_warranted to true.
 4. Output STRICT JSON only matching this schema:
 {
   "status": "focused" | "distracted" | "neutral",
@@ -231,9 +232,109 @@ export function resolveAlignedCategories(intention = '') {
 }
 
 /**
- * Category-Aware Semantic Focus Classifier (Milestone 27).
+ * Common stop-words to filter out when extracting core subject topics from user goals.
+ */
+const GOAL_STOP_WORDS = new Set([
+  'a', 'an', 'the', 'and', 'or', 'in', 'on', 'at', 'to', 'for', 'of', 'with',
+  'by', 'from', 'up', 'about', 'into', 'over', 'after', 'beneath', 'under',
+  'watch', 'watching', 'video', 'videos', 'youtube', 'view', 'stream',
+  'study', 'studying', 'learn', 'learning', 'read', 'reading', 'check',
+  'work', 'working', 'do', 'doing', 'finish', 'complete', 'look', 'find',
+  'my', 'me', 'i', 'is', 'it', 'some', 'any', 'how'
+]);
+
+/**
+ * Extracts core subject matter keywords from a user intention string (Milestone 29).
+ * e.g. "WATCH VIDEO EDITING PRODUCT videos" -> ['editing', 'product']
+ * e.g. "Watch the post training video" -> ['post', 'training']
+ * 
+ * @param {string} intention
+ * @returns {string[]} Array of non-filler keywords
+ */
+export function extractSubjectKeywords(intention = '') {
+  const words = (intention || '')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+
+  return words.filter(w => w.length >= 3 && !GOAL_STOP_WORDS.has(w));
+}
+
+/**
+ * Determines whether a specific page or video title matches the user's specific focus goal (Milestone 29).
+ * Resolves the issue where watching random YouTube videos (e.g. food/salad, gaming) slipped through.
+ * 
+ * @param {string} title - Page or video title
+ * @param {string} domain - Visited domain
+ * @param {string} category - Category name ('Video', 'Social', etc.)
+ * @param {string} intention - User's stated focus intention
+ * @returns {{ aligned: boolean, reason: string }}
+ */
+export function isContentAlignedWithGoal(title = '', domain = '', category = '', intention = '') {
+  const titleClean = (title || '').toLowerCase().replace(/\s*-\s*youtube$/i, '').trim();
+  const subjectKeywords = extractSubjectKeywords(intention);
+
+  // If visiting Video (e.g. YouTube):
+  if (category === 'Video' || domain === 'youtube.com') {
+    // 1. Hard entertainment & non-work clues
+    const entertainmentClues = [
+      'trailer', 'gameplay', 'gaming', 'playthrough', 'walkthrough',
+      'reaction', 'prank', 'shorts', 'funny', 'music video', 'vlog',
+      'recipe', 'cooking', 'mukbang', 'salad', 'food', 'snack', 'asmr',
+      'minecraft', 'gta', 'roblox', 'fortnite', 'podcast', 'highlights'
+    ];
+    const isExplicitEntertainment = entertainmentClues.some(clue => titleClean.includes(clue));
+    
+    // Only allow food/cooking if user's goal was specifically about food/cooking
+    const goalMentionsFood = subjectKeywords.some(k => ['food', 'cooking', 'recipe', 'cook', 'bake', 'salad', 'kitchen', 'meal'].includes(k));
+    if (isExplicitEntertainment && !goalMentionsFood) {
+      return { aligned: false, reason: `Entertainment or leisure video detected ("${titleClean}")` };
+    }
+
+    // 2. If the user specified core subject keywords (e.g. "editing", "post training", "docker")
+    if (subjectKeywords.length > 0) {
+      // Check if title matches ANY of the user's subject keywords
+      const matchesSubject = subjectKeywords.some(keyword => titleClean.includes(keyword));
+      if (matchesSubject) {
+        return { aligned: true, reason: `Video matches goal topic: "${subjectKeywords.join(', ')}"` };
+      }
+
+      // If user is on YouTube home or browse page with no specific video title
+      if (!titleClean || titleClean === 'youtube') {
+        return { aligned: false, reason: 'Browsing YouTube feed without specific video' };
+      }
+
+      // Subject was specified, but video title doesn't match! (e.g. cucumber salad video during editing goal)
+      return { 
+        aligned: false, 
+        reason: `Video "${titleClean}" does not match goal subject ("${subjectKeywords.join(', ')}")` 
+      };
+    }
+
+    // 3. If goal was purely generic (e.g. "Watch video" with zero subject keywords):
+    // Only allow if title has clear educational indicators
+    const educationalWords = ['tutorial', 'course', 'how to', 'explained', 'lecture', 'guide', 'programming', 'code', 'lesson'];
+    const isEducational = educationalWords.some(w => titleClean.includes(w));
+    if (isEducational) {
+      return { aligned: true, reason: 'Educational video detected' };
+    }
+
+    return { aligned: false, reason: `Non-educational video on generic goal ("${titleClean}")` };
+  }
+
+  // Non-video: check general category alignment
+  const alignedCategories = resolveAlignedCategories(intention);
+  const isAligned = alignedCategories.has(category);
+  return { 
+    aligned: isAligned, 
+    reason: isAligned ? `Category [${category}] is aligned` : `Category [${category}] is not aligned` 
+  };
+}
+
+/**
+ * Category-Aware Semantic Focus Classifier (Milestone 27 & 29).
  * Compares browsing time across category buckets against the user's focus goal.
- * Resolves each site/app via 3-tier taxonomy (User Overrides -> Curated -> Cached AI).
+ * Resolves each site/app via 3-tier taxonomy and validates specific video titles against goal subjects.
  * 
  * @param {Object} payload - Session intention, remaining minutes, timeline chunks
  * @returns {Promise<Object>} Evaluated decision object with category breakdown
@@ -243,11 +344,6 @@ export async function evaluateWithLocalSemantic(payload) {
   const intentionLower = intention.toLowerCase();
   const chunks = Array.isArray(payload.timelineChunks) ? payload.timelineChunks : [];
   const remainingMinutes = payload.remainingMinutes || 0;
-
-  // Resolve which categories align with user intention
-  const alignedCategories = resolveAlignedCategories(intentionLower);
-  const intentionWords = intentionLower.split(/[\s,._-]+/).filter(Boolean);
-  const allowsVideo = alignedCategories.has('Video');
 
   let totalDuration = 0;
   let alignedDuration = 0;
@@ -260,7 +356,6 @@ export async function evaluateWithLocalSemantic(payload) {
     const domain = (chunk.domain || '').toLowerCase();
     const appName = chunk.appName || null;
     const title = (chunk.title || '').trim();
-    const titleLower = title.toLowerCase();
     const dur = chunk.durationSeconds || 0;
     totalDuration += dur;
 
@@ -274,25 +369,12 @@ export async function evaluateWithLocalSemantic(payload) {
 
     categoryDurations[category] = (categoryDurations[category] || 0) + dur;
 
-    // 2. Check if this chunk is aligned with the session goal
-    let isChunkAligned = alignedCategories.has(category);
+    // 2. Content-Aware Alignment Check (Milestone 29: validates specific video titles against goal topics)
+    const contentCheck = isContentAlignedWithGoal(title, domain, category, intention);
+    let isChunkAligned = contentCheck.aligned;
 
-    // Special content-aware check for Video (e.g. YouTube):
-    if (category === 'Video') {
-      const educationalWords = ['tutorial', 'course', 'learn', 'how to', 'explained', 'guide', 'programming', 'lecture', 'doc', 'code'];
-      const isEducational = educationalWords.some(w => titleLower.includes(w));
-      const matchesGoal = intentionWords.some(w => w.length > 2 && titleLower.includes(w));
-      const isEntertainment = ['trailer', 'gameplay', 'gaming', 'series', 'netflix', 'bridgerton', 'highlights', 'prank', 'shorts', 'funny', 'music video'].some(w => titleLower.includes(w));
-
-      if (isEntertainment) {
-        isChunkAligned = false;
-      } else if (allowsVideo || isEducational || matchesGoal) {
-        isChunkAligned = true;
-      } else {
-        isChunkAligned = false;
-      }
-    } else if (category === 'Email' || category === 'Communication') {
-      // Brief email/comms during work is tolerated (aligned)
+    if (category === 'Email' || category === 'Communication') {
+      // Brief email/comms during work is tolerated
       isChunkAligned = true;
     }
 

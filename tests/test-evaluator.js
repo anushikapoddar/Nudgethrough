@@ -26,7 +26,9 @@ globalThis.chrome = {
 const {
   resolveAlignedCategories,
   evaluateWithLocalSemantic,
-  getNanoModelAvailability
+  getNanoModelAvailability,
+  extractSubjectKeywords,
+  isContentAlignedWithGoal
 } = await import('../utils/ai-client.js');
 
 async function runTests() {
@@ -136,7 +138,60 @@ async function runTests() {
   assert.strictEqual(availAfter.apiVersion, 'LanguageModel-v2');
   console.log('  ✅ Passed!');
 
-  console.log('\n🎉 ALL MILESTONE 27 TESTS PASSED SUCCESSFULLY!');
+  // Test 7: Core Subject Keyword Extraction (Milestone 29)
+  console.log('Test 7: Core subject keyword extraction filters filler words');
+  const editKeywords = extractSubjectKeywords('WATCH VIDEO EDITING PRODUCT videos');
+  assert(editKeywords.includes('editing'), 'Should extract "editing"');
+  assert(editKeywords.includes('product'), 'Should extract "product"');
+  assert(!editKeywords.includes('watch'), 'Should strip "watch"');
+  assert(!editKeywords.includes('video'), 'Should strip "video"');
+  assert(!editKeywords.includes('videos'), 'Should strip "videos"');
+
+  const trainingKeywords = extractSubjectKeywords('Watch the post training video');
+  assert(trainingKeywords.includes('post'), 'Should extract "post"');
+  assert(trainingKeywords.includes('training'), 'Should extract "training"');
+  console.log('  ✅ Passed!');
+
+  // Test 8: Specific Video Title Relevance Check (The Cucumber Salad Bug Fix!)
+  console.log('Test 8: Issue #2 / Salad Video Bug Fix - Irrelevant YouTube video during editing goal');
+  const saladCheck = isContentAlignedWithGoal(
+    'A salad for youth and beauty! Cucumber avocado salad in 2 minutes. - YouTube',
+    'youtube.com',
+    'Video',
+    'WATCH VIDEO EDITING PRODUCT videos'
+  );
+  assert.strictEqual(saladCheck.aligned, false, 'Salad video MUST be marked unaligned');
+
+  // But genuine editing tutorial must be aligned
+  const editingCheck = isContentAlignedWithGoal(
+    'Premiere Pro Video Editing Tutorial for Beginners - YouTube',
+    'youtube.com',
+    'Video',
+    'WATCH VIDEO EDITING PRODUCT videos'
+  );
+  assert.strictEqual(editingCheck.aligned, true, 'Editing tutorial MUST be marked aligned');
+
+  // Full evaluator check on the salad session
+  const saladPayload = {
+    intention: 'WATCH VIDEO EDITING PRODUCT videos',
+    remainingMinutes: 1,
+    targetDurationMinutes: 10,
+    timelineChunks: [
+      {
+        domain: 'youtube.com',
+        appName: null,
+        title: 'A salad for youth and beauty! Cucumber avocado salad in 2 minutes.',
+        durationSeconds: 300
+      }
+    ]
+  };
+  const saladDecision = await evaluateWithLocalSemantic(saladPayload);
+  assert.strictEqual(saladDecision.status, 'distracted', 'Must be marked distracted');
+  assert.strictEqual(saladDecision.nudge_warranted, true, 'Nudge MUST be warranted for salad video');
+  assert(saladDecision.nudge_message.includes('salad') || saladDecision.reasoning.includes('salad'), 'Nudge must mention the salad video');
+  console.log('  ✅ Passed!');
+
+  console.log('\n🎉 ALL TESTS (INCLUDING MILESTONE 29 RELEVANCE ENGINE) PASSED SUCCESSFULLY!');
 }
 
 runTests().catch(err => {

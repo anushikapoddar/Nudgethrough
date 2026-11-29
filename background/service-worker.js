@@ -31,7 +31,7 @@ import {
   clearAIConfig,
   getSiteCategory
 } from './storage.js';
-import { testAIConnection, evaluateTimelineSession, resolveAlignedCategories } from '../utils/ai-client.js';
+import { testAIConnection, evaluateTimelineSession, resolveAlignedCategories, isContentAlignedWithGoal } from '../utils/ai-client.js';
 import { lookupCuratedCategory } from '../utils/categories.js';
 
 console.log('[NudgeThrough] Background service worker initialized with Timeline & Focus Engine (V1).');
@@ -851,18 +851,12 @@ async function handleTab(tab) {
       currentCategory = lookupCuratedCategory(domain) || 'Other';
     }
 
-    const alignedCategories = resolveAlignedCategories(activeSession?.intention || '');
-
-    // Sites in unaligned leisure/entertainment categories are flagged as distracting
-    if (!alignedCategories.has(currentCategory) && ['Social', 'Shopping', 'Entertainment', 'Video'].includes(currentCategory)) {
-      if (currentCategory === 'Video') {
-        const titleLower = (tab?.title || '').toLowerCase();
-        const educationalWords = ['tutorial', 'course', 'learn', 'how to', 'explained', 'guide', 'programming', 'lecture', 'doc', 'code'];
-        const isEducational = educationalWords.some(w => titleLower.includes(w));
-        isDistraction = !isEducational;
-      } else {
-        isDistraction = true;
-      }
+    if (activeSession && activeSession.status === 'active') {
+      const alignment = isContentAlignedWithGoal(tab?.title || '', domain, currentCategory, activeSession.intention);
+      isDistraction = !alignment.aligned;
+    } else {
+      // Outside active focus session, treat leisure sites normally
+      isDistraction = ['Social', 'Shopping', 'Entertainment'].includes(currentCategory);
     }
 
     if (isDistraction) {
