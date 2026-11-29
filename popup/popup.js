@@ -337,10 +337,12 @@ function initFocusSessionUI() {
   if (finishBtn) {
     finishBtn.addEventListener('click', async () => {
       try {
-        await chrome.runtime.sendMessage({
+        console.log('[NudgeThrough] 🏁 Finishing focus session to view debrief...');
+        const res = await chrome.runtime.sendMessage({
           type: 'END_FOCUS_SESSION',
           status: 'completed'
         });
+        console.log('[NudgeThrough] Focus session ended:', res);
         await updateFocusUI();
       } catch (error) {
         console.error('[NudgeThrough] Failed to finish focus session:', error);
@@ -424,6 +426,18 @@ async function updateFocusUI() {
         countdownEl.textContent = '🎉 Goal Reached!';
         countdownEl.classList.add('is-expired');
         progressFillEl.style.width = '100%';
+
+        // Automatically complete the session and transition to the debrief card!
+        try {
+          await chrome.runtime.sendMessage({
+            type: 'END_FOCUS_SESSION',
+            status: 'completed'
+          });
+          await updateFocusUI();
+        } catch (autoErr) {
+          console.debug('[NudgeThrough] Auto-completing session error:', autoErr);
+        }
+        return;
       } else {
         countdownEl.classList.remove('is-expired');
         const remainingSecs = Math.ceil(remainingMs / 1000);
@@ -443,12 +457,13 @@ async function updateFocusUI() {
       activeCardEl.style.display = 'none';
       debriefCardEl.style.display = 'flex';
 
-      if (debriefIntentionEl) debriefIntentionEl.textContent = `"${debrief.intention}"`;
-      if (debriefScoreEl) debriefScoreEl.textContent = `${debrief.focusScore}%`;
+      if (debriefIntentionEl) debriefIntentionEl.textContent = `Session Complete: "${debrief.intention}"`;
+      if (debriefScoreEl) debriefScoreEl.textContent = `${debrief.focusScore}% FLOW`;
       if (debriefFocusedEl) debriefFocusedEl.textContent = `${debrief.focusedMinutes || 0}m`;
       if (debriefDistractedEl) debriefDistractedEl.textContent = `${debrief.distractedMinutes || 0}m`;
       if (debriefDurationEl) debriefDurationEl.textContent = `${debrief.actualDurationMinutes || 1}m`;
       if (debriefFeedbackEl) debriefFeedbackEl.textContent = debrief.debriefFeedback || 'Great work!';
+      console.log('[NudgeThrough] 📊 Displaying Session Debrief Card:', debrief);
       return;
     }
 

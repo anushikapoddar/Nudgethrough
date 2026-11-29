@@ -759,10 +759,10 @@ body::-webkit-scrollbar-thumb {
 }
 
 .debrief-score-value {
-  font-size: 32px;
+  font-size: 26px;
   font-weight: 800;
   color: #ffffff;
-  letter-spacing: -1px;
+  letter-spacing: -0.5px;
   text-shadow: 0 0 16px rgba(99, 102, 241, 0.6);
   font-variant-numeric: tabular-nums;
 }

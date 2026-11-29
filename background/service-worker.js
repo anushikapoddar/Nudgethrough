@@ -32,6 +32,7 @@ import { testAIConnection, evaluateTimelineSession } from '../utils/ai-client.js
 console.log('[NudgeThrough] Background service worker initialized with Timeline & Focus Engine (V1).');
 
 const FOCUS_ALARM_NAME = 'focus-eval-alarm';
+const SESSION_END_ALARM_NAME = 'focus-session-completed-alarm';
 const EVALUATION_INTERVAL_MINUTES = 10;
 const NUDGE_COOLDOWN_MS = 3 * 60 * 1000; // 3-minute cooldown between desktop notifications
 let lastNudgeTime = 0;
@@ -112,7 +113,8 @@ export async function startHeartbeatAlarm() {
  */
 export async function stopHeartbeatAlarm() {
   await chrome.alarms.clear(FOCUS_ALARM_NAME);
-  console.log('[NudgeThrough] ⏰ Heartbeat alarm cleared.');
+  await chrome.alarms.clear(SESSION_END_ALARM_NAME);
+  console.log('[NudgeThrough] ⏰ Focus session alarms cleared.');
 }
 
 /**
@@ -298,6 +300,7 @@ chrome.notifications.onButtonClicked.addListener(async (notifId, buttonIndex) =>
         session.endTime += extendMs;
         session.targetDurationMinutes += 5;
         await chrome.storage.local.set({ active_focus_session: session });
+        await chrome.alarms.create(SESSION_END_ALARM_NAME, { when: session.endTime });
         console.log(`[NudgeThrough] ⏱️ Focus session extended by +5m for break (New end: ${new Date(session.endTime).toLocaleTimeString()})`);
       }
     } catch (err) {
@@ -312,6 +315,10 @@ chrome.notifications.onButtonClicked.addListener(async (notifId, buttonIndex) =>
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name === FOCUS_ALARM_NAME) {
     await evaluateHeartbeat(false);
+  } else if (alarm.name === SESSION_END_ALARM_NAME) {
+    console.log('[NudgeThrough] 🏁 Focus session goal time reached via alarm. Concluding session & archiving debrief.');
+    await endFocusSession('completed');
+    await stopHeartbeatAlarm();
   }
 });
 
@@ -519,6 +526,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       try {
         const session = await startFocusSession(message.intention, message.durationMinutes);
         await startHeartbeatAlarm();
+        if (session && session.endTime) {
+          chrome.alarms.create(SESSION_END_ALARM_NAME, { when: session.endTime });
+        }
         sendResponse({ success: true, session });
       } catch (error) {
         console.error('[NudgeThrough] Error starting focus session:', error);
