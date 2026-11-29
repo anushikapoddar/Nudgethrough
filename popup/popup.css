@@ -405,6 +405,139 @@ body::-webkit-scrollbar-thumb {
   background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%);
 }
 
+/* Category Overrides Section (Milestone 28) */
+.settings-divider {
+  height: 1px;
+  background-color: #21262d;
+  margin: 4px 0;
+}
+
+.category-overrides-section {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.settings-subhint {
+  font-size: 10px;
+  color: #7d8590;
+}
+
+.category-add-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.override-domain-input {
+  flex: 1.2;
+  font-size: 11px;
+}
+
+.override-select-wrapper {
+  flex: 1;
+}
+
+.add-override-btn {
+  background-color: #21262d;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  color: #e6edf3;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 6px 10px;
+  cursor: pointer;
+  font-family: inherit;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.add-override-btn:hover {
+  background-color: #30363d;
+  border-color: #6366f1;
+  color: #818cf8;
+}
+
+.overrides-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 110px;
+  overflow-y: auto;
+  margin-top: 2px;
+  padding-right: 2px;
+}
+
+.overrides-list::-webkit-scrollbar {
+  width: 4px;
+}
+
+.overrides-list::-webkit-scrollbar-thumb {
+  background: #30363d;
+  border-radius: 4px;
+}
+
+.overrides-empty {
+  font-size: 10px;
+  color: #7d8590;
+  font-style: italic;
+  padding: 4px 2px;
+}
+
+.override-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background-color: #0d1117;
+  border: 1px solid #21262d;
+  border-radius: 5px;
+  padding: 4px 8px;
+  font-size: 11px;
+}
+
+.override-item-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+}
+
+.override-domain-name {
+  color: #c9d1d9;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 130px;
+}
+
+.override-cat-tag {
+  font-size: 9px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background-color: rgba(99, 102, 241, 0.15);
+  border: 1px solid rgba(99, 102, 241, 0.3);
+  color: #a5b4fc;
+}
+
+.remove-override-btn {
+  background: none;
+  border: none;
+  color: #7d8590;
+  font-size: 14px;
+  cursor: pointer;
+  padding: 0 4px;
+  line-height: 1;
+  transition: color 0.15s ease;
+}
+
+.remove-override-btn:hover {
+  color: #f85149;
+}
+
 /* ==========================================================================
    Focus Session Section (Milestone 16)
    ========================================================================== */

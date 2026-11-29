@@ -92,6 +92,50 @@
             Save
           </button>
         </div>
+
+        <!-- Divider -->
+        <div class="settings-divider"></div>
+
+        <!-- Custom Site Categories & Overrides (Milestone 28) -->
+        <div class="category-overrides-section">
+          <div class="form-label-row">
+            <label class="form-label">Custom Site Categories</label>
+            <span class="settings-subhint">Overrides AI &amp; defaults</span>
+          </div>
+
+          <!-- Add Override Form -->
+          <div class="category-add-row">
+            <input 
+              type="text" 
+              id="override-domain-input" 
+              class="settings-input override-domain-input" 
+              placeholder="e.g. reddit.com" 
+              autocomplete="off"
+            />
+            <div class="settings-select-wrapper override-select-wrapper">
+              <select id="override-category-select" class="settings-select">
+                <option value="Coding">Coding</option>
+                <option value="Docs">Docs</option>
+                <option value="Reference">Reference</option>
+                <option value="Productivity">Productivity</option>
+                <option value="Video">Video</option>
+                <option value="Social">Social</option>
+                <option value="Email">Email</option>
+                <option value="Communication">Communication</option>
+                <option value="Shopping">Shopping</option>
+                <option value="Entertainment">Entertainment</option>
+                <option value="News">News</option>
+                <option value="Other">Other</option>
+              </select>
+            </div>
+            <button type="button" class="add-override-btn" id="add-override-btn" title="Save Category Override">Set</button>
+          </div>
+
+          <!-- Active Overrides List -->
+          <div class="overrides-list" id="overrides-list">
+            <!-- Dynamically populated -->
+          </div>
+        </div>
       </div>
     </section>
 

@@ -2,7 +2,12 @@
  * Popup UI Logic for NudgeThrough (Milestone 16: Focus Session UI & State Machine).
  */
 
-import { getAppName } from '../utils/url-parser.js';
+import { getAppName, extractDomain } from '../utils/url-parser.js';
+import { 
+  getUserCategoryOverrides, 
+  setUserCategoryOverride, 
+  removeUserCategoryOverride 
+} from '../background/storage.js';
 
 let refreshInterval = null;
 let currentCutoff = 4;
@@ -149,6 +154,9 @@ async function initSettingsUI() {
     const isClosed = drawerEl.style.display === 'none' || drawerEl.style.display === '';
     drawerEl.style.display = isClosed ? 'flex' : 'none';
     if (feedbackEl) feedbackEl.style.display = 'none';
+    if (isClosed) {
+      renderOverridesList();
+    }
   });
 
   if (closeBtn) {
@@ -239,6 +247,85 @@ async function initSettingsUI() {
       }
     });
   }
+
+  // 7. Initialize Custom Site Category Overrides Manager (Milestone 28)
+  initCategoryOverridesUI();
+}
+
+/**
+ * Renders the active custom category overrides in the settings drawer.
+ */
+async function renderOverridesList() {
+  const listEl = document.getElementById('overrides-list');
+  if (!listEl) return;
+
+  const overrides = await getUserCategoryOverrides();
+  const entries = Object.entries(overrides);
+
+  if (entries.length === 0) {
+    listEl.innerHTML = '<span class="overrides-empty">No custom overrides yet. Default taxonomy active.</span>';
+    return;
+  }
+
+  listEl.innerHTML = '';
+  entries.forEach(([dom, cat]) => {
+    const item = document.createElement('div');
+    item.className = 'override-item';
+    item.innerHTML = `
+      <div class="override-item-left">
+        <span class="override-domain-name" title="${escapeHtml(dom)}">${escapeHtml(dom)}</span>
+        <span class="override-cat-tag">${escapeHtml(cat)}</span>
+      </div>
+      <button type="button" class="remove-override-btn" data-domain="${escapeHtml(dom)}" title="Reset to default">&times;</button>
+    `;
+
+    const removeBtn = item.querySelector('.remove-override-btn');
+    if (removeBtn) {
+      removeBtn.addEventListener('click', async () => {
+        await removeUserCategoryOverride(dom);
+        await renderOverridesList();
+      });
+    }
+
+    listEl.appendChild(item);
+  });
+}
+
+/**
+ * Initializes listeners for adding and removing category overrides in settings drawer.
+ */
+function initCategoryOverridesUI() {
+  const addBtn = document.getElementById('add-override-btn');
+  const domainInput = document.getElementById('override-domain-input');
+  const catSelect = document.getElementById('override-category-select');
+
+  if (!addBtn || !domainInput || !catSelect) return;
+
+  const handleAdd = async () => {
+    let raw = domainInput.value.trim().toLowerCase();
+    if (!raw) return;
+
+    // Clean if URL was pasted
+    if (raw.includes('://')) {
+      raw = extractDomain(raw) || raw;
+    }
+    raw = raw.replace(/^www\./, '');
+
+    const cat = catSelect.value;
+    await setUserCategoryOverride(raw, cat);
+    domainInput.value = '';
+    await renderOverridesList();
+  };
+
+  addBtn.addEventListener('click', handleAdd);
+  domainInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleAdd();
+    }
+  });
+
+  renderOverridesList();
 }
 
 /**
