@@ -319,6 +319,9 @@ export function cleanContentTitle(rawTitle = '', domain = '') {
   if (!rawTitle) return '';
   let title = rawTitle.trim();
 
+  // 0. Security (Issue #3): Strip any HTML markup from titles
+  title = title.replace(/<[^>]*>/g, '').trim();
+
   // 1. Remove common site suffixes (- YouTube, • Instagram, - Reddit, | Netflix)
   title = title
     .replace(/\s*[-•|]\s*(YouTube|Instagram|Reddit|Netflix|X|Twitter|Twitch|TikTok)$/i, '')

@@ -337,8 +337,11 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
   // 1. In-Page Floating Focus Banner (Default & Recommended)
   if (deliveryMode === 'in_page' || deliveryMode === 'both') {
     try {
+      const distractingTabId = getLastDistractingTabId();
       const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-      if (activeTab && activeTab.id && activeTab.url && !activeTab.url.startsWith('chrome://') && !activeTab.url.startsWith('chrome-extension://')) {
+      // Security & accuracy: Only inject into the tab if it matches the distracting tab
+      const isTargetTab = activeTab && (activeTab.id === distractingTabId || !distractingTabId);
+      if (isTargetTab && activeTab.id && activeTab.url && !activeTab.url.startsWith('chrome://') && !activeTab.url.startsWith('chrome-extension://')) {
         await chrome.scripting.executeScript({
           target: { tabId: activeTab.id },
           func: (nudgeMsg) => {
@@ -405,7 +408,7 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
                     </span>
                     <span style="font-size: 11px; color: #8b949e; font-weight: 500;">NudgeThrough</span>
                   </div>
-                  <div style="font-size: 13px; font-weight: 600; color: #f0f6fc; line-height: 1.4;">${nudgeMsg}</div>
+                  <div id="nudgethrough-toast-message" style="font-size: 13px; font-weight: 600; color: #f0f6fc; line-height: 1.4;"></div>
                 </div>
 
                 <div style="display: flex; align-items: center; gap: 8px; margin-left: auto;">
@@ -449,6 +452,13 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
                 </div>
               </div>
             `;
+
+            // Securely set message via textContent to prevent XSS (GitHub Issue #3)
+            const msgEl = toast.querySelector('#nudgethrough-toast-message');
+            if (msgEl) {
+              msgEl.textContent = nudgeMsg;
+            }
+
             document.body.appendChild(toast);
 
             document.getElementById('nudgethrough-toast-refocus')?.addEventListener('click', () => {
