@@ -988,7 +988,13 @@ body::-webkit-scrollbar-thumb {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 135px;
+  max-width: 145px;
+}
+
+.item-subhint {
+  font-size: 10px;
+  color: #8b949e;
+  font-weight: 400;
 }
 
 .active-badge {

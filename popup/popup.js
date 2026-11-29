@@ -2,6 +2,8 @@
  * Popup UI Logic for NudgeThrough (Milestone 16: Focus Session UI & State Machine).
  */
 
+import { getAppName } from '../utils/url-parser.js';
+
 let refreshInterval = null;
 let currentCutoff = 4;
 let selectedDurationMinutes = 25;
@@ -585,6 +587,9 @@ async function updateDashboard() {
     const percentage = totalSeconds > 0 ? Math.round((seconds / totalSeconds) * 100) : 0;
     const isCurrentlyActive = domain === activeDomain;
     const faviconUrl = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=32`;
+    const appName = getAppName(domain);
+    const displayName = appName !== domain ? appName : domain;
+    const subHint = appName !== domain ? ` <span class="item-subhint">(${escapeHtml(domain)})</span>` : '';
 
     const item = document.createElement('div');
     item.className = `usage-item ${isCurrentlyActive ? 'is-active' : ''}`;
@@ -592,7 +597,7 @@ async function updateDashboard() {
       <div class="item-top">
         <div class="item-left">
           <img class="site-favicon" src="${faviconUrl}" alt="" loading="lazy">
-          <span class="item-domain" title="${escapeHtml(domain)}">${escapeHtml(domain)}</span>
+          <span class="item-domain" title="${escapeHtml(domain)}">${escapeHtml(displayName)}${subHint}</span>
           ${isCurrentlyActive ? '<span class="active-badge">Active</span>' : ''}
         </div>
         <div class="item-right">
