@@ -449,7 +449,8 @@ const DEFAULT_AI_CONFIG = {
   provider: 'local',
   apiKey: '',
   model: 'local-hybrid',
-  isValidated: true
+  isValidated: true,
+  shareTitles: false // Privacy (Issue #2): default off for cloud AI
 };
 
 /**

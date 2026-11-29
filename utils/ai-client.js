@@ -26,21 +26,25 @@ export async function evaluateTimelineSession(payload, aiConfig = {}) {
   const apiKey = (aiConfig.apiKey || '').trim();
 
   // Tier 1 & 2: Cloud BYOK if explicitly configured with an active key
-  if (provider === 'gemini' && apiKey) {
-    try {
-      const decision = await evaluateWithCloudGemini(payload, apiKey, aiConfig.model);
-      if (decision) return { ...decision, engine_used: 'gemini-cloud' };
-    } catch (error) {
-      console.warn('[NudgeThrough] Cloud Gemini failed, falling back to local engine:', error);
-    }
-  }
+  if ((provider === 'gemini' || provider === 'openai') && apiKey) {
+    const cloudPayload = sanitizeCloudPayload(payload, Boolean(aiConfig.shareTitles));
 
-  if (provider === 'openai' && apiKey) {
-    try {
-      const decision = await evaluateWithCloudOpenAI(payload, apiKey, aiConfig.model);
-      if (decision) return { ...decision, engine_used: 'openai-cloud' };
-    } catch (error) {
-      console.warn('[NudgeThrough] Cloud OpenAI failed, falling back to local engine:', error);
+    if (provider === 'gemini') {
+      try {
+        const decision = await evaluateWithCloudGemini(cloudPayload, apiKey, aiConfig.model);
+        if (decision) return { ...decision, engine_used: 'gemini-cloud' };
+      } catch (error) {
+        console.warn('[NudgeThrough] Cloud Gemini failed, falling back to local engine:', error);
+      }
+    }
+
+    if (provider === 'openai') {
+      try {
+        const decision = await evaluateWithCloudOpenAI(cloudPayload, apiKey, aiConfig.model);
+        if (decision) return { ...decision, engine_used: 'openai-cloud' };
+      } catch (error) {
+        console.warn('[NudgeThrough] Cloud OpenAI failed, falling back to local engine:', error);
+      }
     }
   }
 
@@ -57,6 +61,49 @@ export async function evaluateTimelineSession(payload, aiConfig = {}) {
   // Tier 3: Local Semantic Classifier (100% Offline, Zero-Cost, Instant Fallback)
   const localDecision = await evaluateWithLocalSemantic(payload);
   return { ...localDecision, engine_used: 'local-semantic' };
+}
+
+/**
+ * Sanitizes timeline payload before sending to external cloud LLMs (Milestone 33 / Issue #2).
+ * - If shareTitles is false: strips all page titles except for explicit distraction sites (e.g. YouTube).
+ *   Ensures private document names (Google Docs, Notion, GitHub PRs, emails) are never transmitted to cloud servers.
+ * - If shareTitles is true: clamps titles to max 40 chars using cleanContentTitle to strip query params & SEO bloat.
+ * 
+ * @param {Object} payload 
+ * @param {boolean} [shareTitles=false] 
+ * @returns {Object} Sanitized payload
+ */
+export function sanitizeCloudPayload(payload, shareTitles = false) {
+  if (!payload || !Array.isArray(payload.timelineChunks)) return payload;
+
+  const sanitizedChunks = payload.timelineChunks.map(chunk => {
+    const domain = (chunk.domain || '').toLowerCase();
+    const isVideoOrDistraction = domain === 'youtube.com' || domain === 'netflix.com' || domain === 'twitch.tv';
+    
+    let title = undefined;
+    if (shareTitles) {
+      title = chunk.title ? cleanContentTitle(chunk.title, domain) : undefined;
+    } else if (isVideoOrDistraction) {
+      title = chunk.title ? cleanContentTitle(chunk.title, domain) : undefined;
+    } else {
+      // Scrub private work titles (Docs, Notion, GitHub, Email, etc.)
+      title = undefined;
+    }
+
+    const res = {
+      domain: chunk.domain,
+      durationSeconds: chunk.durationSeconds
+    };
+    if (title) {
+      res.title = title;
+    }
+    return res;
+  });
+
+  return {
+    ...payload,
+    timelineChunks: sanitizedChunks
+  };
 }
 
 /**

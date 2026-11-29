@@ -30,7 +30,8 @@ const {
   extractSubjectKeywords,
   isContentAlignedWithGoal,
   cleanContentTitle,
-  generateEmpatheticNudgeMessage
+  generateEmpatheticNudgeMessage,
+  sanitizeCloudPayload
 } = await import('../utils/ai-client.js');
 
 async function runTests() {
@@ -255,7 +256,47 @@ async function runTests() {
   assert(socialMessage.includes('scroll') || socialMessage.includes('feed'), 'Social nudge must reference scrolling / feeds');
   console.log('  ✅ Passed!');
 
-  console.log('\n🎉 ALL TESTS (INCLUDING MILESTONE 31 CREATIVE COACH ENGINE) PASSED SUCCESSFULLY!');
+  // Test 11: Milestone 33 Cloud Title Privacy & Sanitization (Issue #2)
+  console.log('Test 11: Milestone 33 Cloud Title Privacy & Sanitization (Issue #2)');
+  const samplePayload = {
+    intention: 'Write quarterly report',
+    timelineChunks: [
+      {
+        domain: 'docs.google.com',
+        title: 'Confidential Q4 Financial Projections - Google Docs',
+        durationSeconds: 300
+      },
+      {
+        domain: 'github.com',
+        title: 'Secret Bugfix PR #42 - GitHub',
+        durationSeconds: 120
+      },
+      {
+        domain: 'youtube.com',
+        title: 'Healthy WHITE SAUCE Pasta Recipe | SECRET INGREDIENT HACK - YouTube',
+        durationSeconds: 180
+      }
+    ]
+  };
+
+  // Case A: Cloud Privacy Mode ON (shareTitles = false, default)
+  const privateCloudPayload = sanitizeCloudPayload(samplePayload, false);
+  const docsChunk = privateCloudPayload.timelineChunks.find(c => c.domain === 'docs.google.com');
+  const githubChunk = privateCloudPayload.timelineChunks.find(c => c.domain === 'github.com');
+  const youtubeChunk = privateCloudPayload.timelineChunks.find(c => c.domain === 'youtube.com');
+
+  assert.strictEqual(docsChunk.title, undefined, 'Private Google Docs title MUST be scrubbed from cloud payload');
+  assert.strictEqual(githubChunk.title, undefined, 'Private GitHub title MUST be scrubbed from cloud payload');
+  assert.strictEqual(youtubeChunk.title, 'Healthy White Sauce Pasta Recipe', 'Distraction video title is safely sanitized');
+
+  // Case B: Cloud Privacy Mode OFF (shareTitles = true, user opted in)
+  const sharedCloudPayload = sanitizeCloudPayload(samplePayload, true);
+  const sharedDocsChunk = sharedCloudPayload.timelineChunks.find(c => c.domain === 'docs.google.com');
+  assert(sharedDocsChunk.title.length <= 42, 'Title clamped to max 42 chars');
+  assert(!sharedDocsChunk.title.includes('- Google Docs'), 'Site branding suffix removed');
+  console.log('  ✅ Passed!');
+
+  console.log('\n🎉 ALL TESTS (INCLUDING MILESTONE 33 CLOUD PRIVACY ENGINE) PASSED SUCCESSFULLY!');
 }
 
 runTests().catch(err => {

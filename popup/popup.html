@@ -1,11 +1,13 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>NudgeThrough</title>
   <link rel="stylesheet" href="popup.css">
 </head>
+
 <body>
   <div class="popup-container">
     <!-- Header Section -->
@@ -19,9 +21,12 @@
       </div>
       <div class="header-right">
         <button type="button" class="settings-btn" id="settings-btn" title="AI Settings">
-          <svg class="gear-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <svg class="gear-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor"
+            stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="3"></circle>
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+            <path
+              d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z">
+            </path>
           </svg>
           <span class="settings-dot" id="settings-dot" style="display: none;"></span>
         </button>
@@ -69,25 +74,30 @@
         <!-- Local Engine Banner (Shown by default) -->
         <div class="local-engine-banner" id="local-engine-banner">
           <div class="banner-title">100% Free &amp; Private</div>
-          <div class="banner-desc">Runs locally on your computer with zero setup, zero API keys, and zero data leaving your browser.</div>
+          <div class="banner-desc">Runs locally on your computer with zero setup, zero API keys, and zero data leaving
+            your browser.</div>
         </div>
 
         <!-- Cloud Key Section (Only shown when Gemini/OpenAI selected) -->
         <div class="form-group" id="cloud-key-section" style="display: none;">
           <div class="form-label-row">
             <label class="form-label" for="ai-key-input">API Key</label>
-            <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener" class="get-key-link" id="get-key-link">Get Free Gemini Key ↗</a>
+            <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener" class="get-key-link"
+              id="get-key-link">Get Free Gemini Key ↗</a>
           </div>
           <div class="key-input-wrapper">
-            <input 
-              type="password" 
-              id="ai-key-input" 
-              class="settings-input" 
-              placeholder="Paste your API key here" 
-              autocomplete="off"
-              spellcheck="false"
-            />
+            <input type="password" id="ai-key-input" class="settings-input" placeholder="Paste your API key here"
+              autocomplete="off" spellcheck="false" />
             <button type="button" class="toggle-eye-btn" id="toggle-eye-btn" title="Show / Hide API Key">Show</button>
+          </div>
+
+          <!-- Cloud Title Privacy Toggle (Milestone 33 / Issue #2) -->
+          <div class="privacy-toggle-row" style="margin-top: 10px; display: flex; align-items: flex-start; gap: 8px;">
+            <input type="checkbox" id="cloud-share-titles-checkbox" style="margin-top: 2px; accent-color: #6366f1; cursor: pointer;" />
+            <label for="cloud-share-titles-checkbox" style="font-size: 11px; color: #c9d1d9; cursor: pointer; line-height: 1.4;">
+              <strong>Share video titles with Cloud AI</strong>
+              <div style="font-size: 10px; color: #8b949e; margin-top: 1px;">When unchecked, private page titles are scrubbed and only domains are sent.</div>
+            </label>
           </div>
         </div>
 
@@ -111,14 +121,8 @@
       <!-- Idle State: Launcher -->
       <div class="focus-launcher" id="focus-launcher">
         <div class="focus-input-wrapper">
-          <input 
-            type="text" 
-            id="focus-intention-input" 
-            class="focus-input" 
-            placeholder="What do you want to accomplish?" 
-            maxlength="80"
-            autocomplete="off"
-          />
+          <input type="text" id="focus-intention-input" class="focus-input"
+            placeholder="What do you want to accomplish?" maxlength="80" autocomplete="off" />
         </div>
         <div class="focus-controls-row">
           <div class="focus-presets" id="focus-presets">
@@ -127,14 +131,8 @@
             <button type="button" class="preset-pill" data-mins="60">60m</button>
             <button type="button" class="preset-pill" id="custom-pill">Custom</button>
             <div class="custom-input-wrapper" id="custom-input-wrapper" style="display: none;">
-              <input 
-                type="number" 
-                id="custom-duration-input" 
-                class="custom-duration-input" 
-                min="1" 
-                max="300" 
-                value="30"
-              />
+              <input type="number" id="custom-duration-input" class="custom-duration-input" min="1" max="300"
+                value="30" />
               <span class="custom-unit">m</span>
             </div>
           </div>
@@ -152,7 +150,8 @@
             <span class="focus-pulse-text">In Focus</span>
           </div>
           <div class="active-header-actions">
-            <button type="button" class="finish-focus-btn" id="finish-focus-btn" title="Finish and see Debrief">Finish</button>
+            <button type="button" class="finish-focus-btn" id="finish-focus-btn"
+              title="Finish and see Debrief">Finish</button>
             <button type="button" class="end-focus-btn" id="end-focus-btn" title="Cancel Session">Cancel</button>
           </div>
         </div>
@@ -259,4 +258,5 @@
 
   <script type="module" src="popup.js"></script>
 </body>
+
 </html>

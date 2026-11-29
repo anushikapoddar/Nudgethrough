@@ -85,6 +85,7 @@ async function initSettingsUI() {
   const settingsDot = document.getElementById('settings-dot');
   const localBanner = document.getElementById('local-engine-banner');
   const cloudKeySection = document.getElementById('cloud-key-section');
+  const shareTitlesCheckbox = document.getElementById('cloud-share-titles-checkbox');
 
   if (!settingsBtn || !drawerEl) return;
 
@@ -135,6 +136,9 @@ async function initSettingsUI() {
       }
       if (keyInput && config.apiKey) {
         keyInput.value = config.apiKey;
+      }
+      if (shareTitlesCheckbox) {
+        shareTitlesCheckbox.checked = Boolean(config.shareTitles);
       }
       applyProviderVisibility(activeProvider);
     } else {
@@ -238,7 +242,8 @@ async function initSettingsUI() {
           config: {
             provider,
             apiKey: provider === 'local' ? '' : apiKey,
-            isValidated: provider === 'local' ? true : false
+            isValidated: provider === 'local' ? true : false,
+            shareTitles: shareTitlesCheckbox ? shareTitlesCheckbox.checked : false
           }
         });
 
