@@ -28,7 +28,9 @@ const {
   evaluateWithLocalSemantic,
   getNanoModelAvailability,
   extractSubjectKeywords,
-  isContentAlignedWithGoal
+  isContentAlignedWithGoal,
+  cleanContentTitle,
+  generateEmpatheticNudgeMessage
 } = await import('../utils/ai-client.js');
 
 async function runTests() {
@@ -90,7 +92,7 @@ async function runTests() {
   assert.strictEqual(distractedDecision.status, 'distracted');
   assert.strictEqual(distractedDecision.nudge_warranted, true);
   assert(distractedDecision.reasoning.includes('[Shopping]'), 'Reasoning should mention [Shopping]');
-  assert(distractedDecision.nudge_message.includes('Shopping') || distractedDecision.nudge_message.includes('amazon.com'));
+  assert(/shopping|amazon\.com/i.test(distractedDecision.nudge_message), 'Nudge message should reference shopping or domain');
   console.log('  ✅ Passed!');
 
   // Test 4: Video Intent Alignment (YouTube video allowed for educational tutorial)
@@ -228,7 +230,32 @@ async function runTests() {
   assert.strictEqual(selfCorrectedDecision.nudge_warranted, false, 'Stale nudge MUST be suppressed when user already self-corrected');
   console.log('  ✅ Passed!');
 
-  console.log('\n🎉 ALL TESTS (INCLUDING MILESTONE 30 RECENCY GUARD) PASSED SUCCESSFULLY!');
+  // Test 10: Milestone 31 Title Sanitizer & Empathetic Coach Copy
+  console.log('Test 10: Milestone 31 Title Sanitizer & Empathetic Coach Copy');
+  const dirtyTitle = 'Healthy WHITE SAUCE Pasta Recipe | SECRET INGREDIENT HACK | हेअल्थी वाइट सॉस पास्ता | Sanjyot Keer - YouTube';
+  const cleaned = cleanContentTitle(dirtyTitle, 'youtube.com');
+  assert.strictEqual(cleaned, 'Healthy White Sauce Pasta Recipe', 'Title must be sanitized and de-shouted');
+
+  const foodMessage = generateEmpatheticNudgeMessage({
+    goal: 'learn video editing',
+    cleanTitle: cleaned,
+    domain: 'youtube.com',
+    category: 'Video'
+  });
+  assert(foodMessage.includes('recipe') || foodMessage.includes('dinner'), 'Food detour message must be empathetic and relevant');
+  assert(!foodMessage.includes('[Video]'), 'Must never contain raw category tags');
+  assert(!foodMessage.includes('Sanjyot Keer'), 'Must never dump creator SEO tags');
+
+  const socialMessage = generateEmpatheticNudgeMessage({
+    goal: 'Write research paper',
+    cleanTitle: 'Instagram Feed',
+    domain: 'instagram.com',
+    category: 'Social'
+  });
+  assert(socialMessage.includes('scroll') || socialMessage.includes('feed'), 'Social nudge must reference scrolling / feeds');
+  console.log('  ✅ Passed!');
+
+  console.log('\n🎉 ALL TESTS (INCLUDING MILESTONE 31 CREATIVE COACH ENGINE) PASSED SUCCESSFULLY!');
 }
 
 runTests().catch(err => {

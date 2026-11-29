@@ -84,7 +84,7 @@ Instructions:
   "alignment_score": number (0 to 100),
   "nudge_warranted": boolean,
   "reasoning": "Brief explanation noting the specific page/video title if distracted",
-  "nudge_message": "Friendly, encouraging 1-sentence nudge mentioning the video or page they drifted into"
+  "nudge_message": "Warm, encouraging 1-sentence coach nudge (creative, punchy, max 80 chars, e.g. 'Save the recipe for dinner! Let\\'s get back to video editing.'). Do not include robotic category tags like [Video] or raw URLs."
 }`;
 }
 
@@ -258,6 +258,113 @@ export function extractSubjectKeywords(intention = '') {
     .filter(Boolean);
 
   return words.filter(w => w.length >= 3 && !GOAL_STOP_WORDS.has(w));
+}
+
+/**
+ * Strips creator SEO spam, secondary languages, pipe delimiters, and uppercase screaming.
+ * Returns a clean, human-readable title clamped to ~40 characters (Milestone 31).
+ * 
+ * @param {string} rawTitle 
+ * @param {string} [domain='']
+ * @returns {string}
+ */
+export function cleanContentTitle(rawTitle = '', domain = '') {
+  if (!rawTitle) return '';
+  let title = rawTitle.trim();
+
+  // 1. Remove common site suffixes (- YouTube, • Instagram, - Reddit, | Netflix)
+  title = title
+    .replace(/\s*[-•|]\s*(YouTube|Instagram|Reddit|Netflix|X|Twitter|Twitch|TikTok)$/i, '')
+    .trim();
+
+  // 2. If title contains pipe or dash separators (| or — or //), take the main first segment
+  if (title.includes('|')) {
+    title = title.split('|')[0].trim();
+  } else if (title.includes('—')) {
+    title = title.split('—')[0].trim();
+  } else if (title.includes('//')) {
+    title = title.split('//')[0].trim();
+  } else if (title.includes(' - ') && !title.toLowerCase().startsWith('the ')) {
+    const parts = title.split(' - ');
+    if (parts[0].length >= 5) {
+      title = parts[0].trim();
+    }
+  }
+
+  // 3. Remove hashtags and generic bracket tags (e.g. #shorts, #viral, [Official Video], (4K))
+  title = title
+    .replace(/#\w+/g, '')
+    .replace(/\[[^\]]*\]/g, '')
+    .replace(/\((official|4k|hd|lyrics|video|audio|mv)[^)]*\)/gi, '')
+    .trim();
+
+  // 4. Remove secondary non-Latin script blocks if Latin text is present (e.g. Devanagari/Hindi translations)
+  const hasLatin = /[a-zA-Z]/.test(title);
+  if (hasLatin) {
+    title = title.replace(/[\u0900-\u097F\u4E00-\u9FFF\u0600-\u06FF]+/g, '').trim();
+  }
+
+  // 5. De-shout individual all-caps words (e.g. "WHITE SAUCE" -> "White Sauce", keeping short acronyms like "AI", "API")
+  title = title.split(' ').map(word => {
+    if (word.length > 3 && word === word.toUpperCase() && /[A-Z]/.test(word)) {
+      return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+    }
+    return word;
+  }).join(' ');
+
+  // 6. Clamp to max 42 characters at word boundary
+  if (title.length > 42) {
+    const truncated = title.slice(0, 40);
+    const lastSpace = truncated.lastIndexOf(' ');
+    title = (lastSpace > 20 ? truncated.slice(0, lastSpace) : truncated).trim() + '...';
+  }
+
+  return title;
+}
+
+/**
+ * Generates an empathetic, creative, context-aware coaching nudge (Milestone 31).
+ * Eliminates robotic brackets like "[Video]" and mechanical phrasing.
+ * 
+ * @param {Object} options
+ * @param {string} options.goal - User's focus intention
+ * @param {string} options.cleanTitle - Sanitized page/video title
+ * @param {string} options.domain - Visited domain (e.g. youtube.com)
+ * @param {string} options.category - Category ('Video', 'Social', etc.)
+ * @param {number} [options.remainingMinutes=0]
+ * @returns {string} Punchy, motivating nudge copy
+ */
+export function generateEmpatheticNudgeMessage({ goal = '', cleanTitle = '', domain = '', category = '', remainingMinutes = 0 }) {
+  const goalClean = goal.replace(/^(to|i want to|i need to|learn)\s+/i, '').trim();
+  const goalDisplay = goalClean || goal || 'your goal';
+  const titleDisplay = cleanTitle ? `"${cleanTitle}"` : domain;
+  const titleLower = (cleanTitle || '').toLowerCase();
+
+  // 1. Food / Cooking Detours
+  const foodWords = ['recipe', 'cooking', 'pasta', 'salad', 'food', 'snack', 'bake', 'chef', 'kitchen', 'cook', 'meal', 'dessert', 'curry', 'sauce'];
+  const isFood = foodWords.some(w => titleLower.includes(w));
+  if (isFood) {
+    return `Save the recipe for dinner! Let's get back into ${goalDisplay}.`;
+  }
+
+  // 2. Shopping Detours
+  if (category === 'Shopping' || domain === 'amazon.com' || domain === 'ebay.com') {
+    return `Quick shopping pause on ${domain || 'shopping'} — let's keep your focus on ${goalDisplay}!`;
+  }
+
+  // 3. Social Media & Infinite Feeds
+  const isSocial = ['instagram.com', 'x.com', 'twitter.com', 'tiktok.com', 'reddit.com', 'facebook.com'].includes(domain);
+  if (isSocial) {
+    return `Easy to get lost scrolling! Ready to jump back into ${goalDisplay}?`;
+  }
+
+  // 3. Entertainment, Gaming, Shows, Detours
+  if (category === 'Entertainment' || category === 'Video' || domain === 'youtube.com' || domain === 'netflix.com') {
+    return `Caught you on a detour! Ready to dive back into ${goalDisplay}?`;
+  }
+
+  // 4. General Detours
+  return `Quick check-in: ready to refocus on ${goalDisplay}?`;
 }
 
 /**
@@ -471,20 +578,27 @@ export async function evaluateWithLocalSemantic(payload) {
   // (or >= 10s if >= 80% of window is distraction)
   const nudgeWarranted = (distractionDuration >= 15 && distractionRatio >= 0.3) || (distractionDuration >= 10 && distractionRatio >= 0.8);
 
-  const cleanTitle = topDistractionTitle.replace(/\s*-\s*YouTube$/i, '').trim();
-  const targetLabel = cleanTitle && cleanTitle !== 'YouTube'
-    ? `"${cleanTitle}" on ${topDistractionDomain}`
+  const sanitizedTitle = cleanContentTitle(topDistractionTitle, topDistractionDomain);
+  const targetLabel = sanitizedTitle && sanitizedTitle !== 'YouTube'
+    ? `"${sanitizedTitle}"`
     : topDistractionDomain;
   const categoryLabel = topDistractionCategory ? `[${topDistractionCategory}] ` : '';
 
   if (nudgeWarranted) {
-    const mins = Math.max(1, Math.round(topDistractionSeconds / 60));
+    const empatheticMessage = generateEmpatheticNudgeMessage({
+      goal: payload.intention,
+      cleanTitle: sanitizedTitle,
+      domain: topDistractionDomain,
+      category: topDistractionCategory,
+      remainingMinutes
+    });
+
     return {
       status: 'distracted',
       alignment_score: alignmentScore,
       nudge_warranted: true,
       reasoning: `Goal is "${payload.intention}", but spent ${formatDurationHelper(topDistractionSeconds)} on ${categoryLabel}${targetLabel}.`,
-      nudge_message: `Looks like you drifted into ${categoryLabel}${targetLabel}. Ready to jump back to "${payload.intention}"? (${remainingMinutes}m left)`,
+      nudge_message: empatheticMessage,
       category_breakdown: categoryDurations
     };
   }
@@ -495,8 +609,8 @@ export async function evaluateWithLocalSemantic(payload) {
       status: 'drifting',
       alignment_score: alignmentScore,
       nudge_warranted: false,
-      reasoning: `Brief drift into ${categoryLabel}${targetLabel} (${distractionDuration}s). Monitoring focus.`,
-      nudge_message: `Brief drift detected. Keep your focus on "${payload.intention}".`,
+      reasoning: `Brief detour into ${targetLabel} (${distractionDuration}s). Monitoring focus.`,
+      nudge_message: `Brief detour detected. Keep your momentum going on "${payload.intention}".`,
       category_breakdown: categoryDurations
     };
   }
