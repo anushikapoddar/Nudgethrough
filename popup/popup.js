@@ -178,7 +178,7 @@ async function initSettingsUI() {
     toggleEyeBtn.addEventListener('click', () => {
       const isPassword = keyInput.type === 'password';
       keyInput.type = isPassword ? 'text' : 'password';
-      toggleEyeBtn.textContent = isPassword ? '🙈' : '👁️';
+      toggleEyeBtn.textContent = isPassword ? 'Hide' : 'Show';
     });
   }
 
@@ -512,7 +512,7 @@ async function updateFocusUI() {
       progressFillEl.style.width = `${progressPct}%`;
 
       if (remainingMs <= 0) {
-        countdownEl.textContent = '🎉 Goal Reached!';
+        countdownEl.textContent = 'Goal Reached!';
         countdownEl.classList.add('is-expired');
         progressFillEl.style.width = '100%';
 

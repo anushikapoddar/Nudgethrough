@@ -72,8 +72,8 @@ globalThis.testNotification = () => {
     priority: 2,
     requireInteraction: true,
     buttons: [
-      { title: '🚀 Back to Work' },
-      { title: '☕ Take 5m Break' }
+      { title: 'Back to Work' },
+      { title: 'Take 5m Break' }
     ]
   }, (id) => {
     if (chrome.runtime.lastError) {
@@ -251,8 +251,8 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
     priority: 2,
     requireInteraction: true,
     buttons: [
-      { title: '🚀 Back to Work & Close Tab' },
-      { title: '☕ Take 5m Break' }
+      { title: 'Back to Work & Close Tab' },
+      { title: 'Take 5m Break' }
     ]
   };
 

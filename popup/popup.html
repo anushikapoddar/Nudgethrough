@@ -36,7 +36,6 @@
     <section class="settings-drawer" id="settings-drawer" style="display: none;">
       <div class="settings-header">
         <div class="settings-title-row">
-          <span class="settings-icon">🤖</span>
           <h3 class="settings-title">AI Focus Engine</h3>
         </div>
         <button type="button" class="close-settings-btn" id="close-settings-btn" title="Close Settings">&times;</button>
@@ -48,7 +47,7 @@
           <label class="form-label" for="ai-provider-select">Intelligence Engine</label>
           <div class="settings-select-wrapper">
             <select id="ai-provider-select" class="settings-select">
-              <option value="local" selected>⚡ On-Device AI (Local &amp; Free)</option>
+              <option value="local" selected>On-Device AI (Local &amp; Free)</option>
               <option value="gemini">Google Gemini (Custom Key)</option>
               <option value="openai">OpenAI (Custom Key)</option>
             </select>
@@ -57,7 +56,7 @@
 
         <!-- Local Engine Banner (Shown by default) -->
         <div class="local-engine-banner" id="local-engine-banner">
-          <div class="banner-title">⚡ 100% Free &amp; Private</div>
+          <div class="banner-title">100% Free &amp; Private</div>
           <div class="banner-desc">Runs locally on your computer with zero setup, zero API keys, and zero data leaving your browser.</div>
         </div>
 
@@ -76,7 +75,7 @@
               autocomplete="off"
               spellcheck="false"
             />
-            <button type="button" class="toggle-eye-btn" id="toggle-eye-btn" title="Show / Hide API Key">👁️</button>
+            <button type="button" class="toggle-eye-btn" id="toggle-eye-btn" title="Show / Hide API Key">Show</button>
           </div>
         </div>
 
@@ -202,7 +201,7 @@
       <!-- Debrief State: Session Summary (Milestone 21) -->
       <div class="focus-debrief-card" id="focus-debrief-card" style="display: none;">
         <div class="debrief-header">
-          <div class="debrief-badge">🎉 Session Debrief</div>
+          <div class="debrief-badge">Session Debrief</div>
           <button type="button" class="dismiss-debrief-btn" id="dismiss-debrief-btn" title="Dismiss">&times;</button>
         </div>
 
@@ -260,9 +259,8 @@
 
       <!-- Empty State -->
       <div class="empty-state" id="empty-state">
-        <div class="empty-icon">⏳</div>
         <p class="empty-text">No browsing activity recorded today.</p>
-        <span class="empty-sub">Switch tabs to start tracking!</span>
+        <span class="empty-sub">Switch tabs to start tracking</span>
       </div>
 
       <!-- Dynamic Usage List -->
@@ -272,8 +270,7 @@
     <!-- Footer with Night Owl Boundary & Reset Button -->
     <footer class="footer">
       <div class="footer-left">
-        <span class="moon-icon" title="Night Owl Cutoff">🌙</span>
-        <span class="cutoff-label">Reset:</span>
+        <span class="cutoff-label">Day Reset:</span>
         <div class="select-wrapper">
           <select id="cutoff-select" class="cutoff-select" title="Time when today's statistics roll over">
             <option value="0">12 AM (Midnight)</option>
