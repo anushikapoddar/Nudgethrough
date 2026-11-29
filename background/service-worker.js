@@ -37,8 +37,8 @@ console.log('[NudgeThrough] Background service worker initialized with Timeline 
 const FOCUS_ALARM_NAME = 'focus-eval-alarm';
 const SESSION_END_ALARM_NAME = 'focus-session-completed-alarm';
 const REACTIVE_DRIFT_ALARM_NAME = 'focus-reactive-drift-alarm';
-const EVALUATION_INTERVAL_MINUTES = 2; // Fast 2-minute evaluation cycle (Milestone 23)
-const NUDGE_COOLDOWN_MS = 2 * 60 * 1000; // 2-minute cooldown between desktop notifications
+const EVALUATION_INTERVAL_MINUTES = 1; // 1-minute responsive evaluation cycle
+const NUDGE_COOLDOWN_MS = 60 * 1000; // 1-minute cooldown between desktop notifications
 let lastNudgeTime = 0;
 const NOTIF_ID_PREFIX = 'nudgethrough_nudge_';
 
@@ -229,13 +229,15 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
     title: 'NudgeThrough • Focus Coach',
     message: aiDecision.nudge_message || 'Ready to refocus on your goal?',
     priority: 2,
+    requireInteraction: true,
     buttons: [
       { title: '🚀 Back to Work & Close Tab' },
       { title: '☕ Take 5m Break' }
     ]
   };
 
-  return new Promise((resolve) => {
+  // 1. Deliver Native Desktop Notification with requireInteraction
+  const notifPromise = new Promise((resolve) => {
     chrome.notifications.create(notifId, options, (createdId) => {
       if (chrome.runtime.lastError) {
         console.error('[NudgeThrough] Notification failed:', chrome.runtime.lastError.message);
@@ -246,6 +248,85 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
       }
     });
   });
+
+  // 2. Also inject an unmissable In-Tab Floating Nudge Toast directly on the distracting web page!
+  try {
+    const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    if (activeTab && activeTab.id && activeTab.url && !activeTab.url.startsWith('chrome://') && !activeTab.url.startsWith('chrome-extension://')) {
+      await chrome.scripting.executeScript({
+        target: { tabId: activeTab.id },
+        func: (nudgeMsg) => {
+          const existing = document.getElementById('nudgethrough-floating-nudge');
+          if (existing) existing.remove();
+
+          const toast = document.createElement('div');
+          toast.id = 'nudgethrough-floating-nudge';
+          toast.innerHTML = `
+            <div style="
+              position: fixed;
+              top: 24px;
+              left: 50%;
+              transform: translateX(-50%);
+              z-index: 2147483647;
+              background: #0d1117;
+              border: 1px solid #6366f1;
+              border-radius: 12px;
+              box-shadow: 0 10px 40px rgba(0,0,0,0.85), 0 0 24px rgba(99,102,241,0.5);
+              padding: 12px 18px;
+              display: flex;
+              align-items: center;
+              gap: 14px;
+              color: #f0f6fc;
+              font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+              font-size: 13px;
+              animation: slideDown 0.3s ease;
+            ">
+              <span style="font-size: 22px;">⚡</span>
+              <div>
+                <div style="font-size: 10px; font-weight: 700; color: #a5b4fc; text-transform: uppercase; letter-spacing: 0.5px;">NudgeThrough • Focus Coach</div>
+                <div style="margin-top: 2px; font-weight: 600; font-size: 13px;">${nudgeMsg}</div>
+              </div>
+              <button id="nudgethrough-toast-refocus" style="
+                background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
+                border: none;
+                border-radius: 6px;
+                color: #ffffff;
+                font-size: 12px;
+                font-weight: 600;
+                padding: 6px 14px;
+                cursor: pointer;
+                white-space: nowrap;
+                box-shadow: 0 2px 8px rgba(99,102,241,0.4);
+              ">🚀 Back to Work & Close Tab</button>
+              <button id="nudgethrough-toast-dismiss" style="
+                background: none;
+                border: none;
+                color: #8b949e;
+                font-size: 20px;
+                cursor: pointer;
+                padding: 0 4px;
+                line-height: 1;
+              ">&times;</button>
+            </div>
+          `;
+          document.body.appendChild(toast);
+
+          document.getElementById('nudgethrough-toast-refocus')?.addEventListener('click', () => {
+            chrome.runtime.sendMessage({ type: 'NUDGE_ACTION_BACK_TO_WORK' });
+            toast.remove();
+          });
+          document.getElementById('nudgethrough-toast-dismiss')?.addEventListener('click', () => {
+            toast.remove();
+          });
+        },
+        args: [aiDecision.nudge_message || 'Ready to refocus on your goal?']
+      }).catch(err => console.debug('[NudgeThrough] Script injection notice:', err.message));
+    }
+  } catch (injectErr) {
+    console.debug('[NudgeThrough] In-tab nudge injection error:', injectErr);
+  }
+
+  return notifPromise;
 }
 
 /**
@@ -569,6 +650,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message.type === 'NUDGE_ACTION_BACK_TO_WORK') {
+    (async () => {
+      try {
+        await executeBackToWorkAndCloseDistraction('toast_action');
+        sendResponse({ success: true });
+      } catch (err) {
+        console.error('[NudgeThrough] Error executing in-tab back to work:', err);
+        sendResponse({ success: false, error: err.message });
+      }
+    })();
+    return true;
+  }
+
   if (message.type === 'START_FOCUS_SESSION') {
     (async () => {
       try {
@@ -733,13 +827,27 @@ async function handleTab(tab) {
     await updateToolbarBadge();
   }
 
-  // Reactive drift watchdog during active focus sessions (Milestone 23)
+  // Reactive drift watchdog & in-flight trigger during active focus sessions
   try {
     const activeSession = await getActiveFocusSession();
     if (activeSession && activeSession.status === 'active') {
       if (domain && DISTRACTION_SET.has(domain)) {
-        chrome.alarms.create(REACTIVE_DRIFT_ALARM_NAME, { delayInMinutes: 1.5 });
-        console.log(`[NudgeThrough] ⚠️ Distraction tab active (${domain}). Reactive drift watchdog armed (1.5m).`);
+        // 1. Arm the reactive alarm only if not already ticking (avoids reset on URL change)
+        const existingAlarm = await chrome.alarms.get(REACTIVE_DRIFT_ALARM_NAME);
+        if (!existingAlarm) {
+          chrome.alarms.create(REACTIVE_DRIFT_ALARM_NAME, { delayInMinutes: 1 });
+          console.log(`[NudgeThrough] ⚠️ Distraction tab active (${domain}). Reactive drift watchdog armed (1m).`);
+        }
+
+        // 2. Immediate in-flight check: If already on a distraction for >= 60s, evaluate immediately!
+        const inFlight = getCurrentSession();
+        if (inFlight && inFlight.domain && DISTRACTION_SET.has(inFlight.domain)) {
+          const inFlightSecs = Math.round((Date.now() - inFlight.startTime) / 1000);
+          if (inFlightSecs >= 60) {
+            console.log(`[NudgeThrough] 🚨 Distraction sustained for ${inFlightSecs}s. Triggering immediate evaluation!`);
+            await evaluateHeartbeat(false);
+          }
+        }
       } else {
         chrome.alarms.clear(REACTIVE_DRIFT_ALARM_NAME);
       }
