@@ -199,7 +199,36 @@ async function runTests() {
   assert(saladDecision.nudge_message.includes('salad') || saladDecision.reasoning.includes('salad'), 'Nudge must mention the salad video');
   console.log('  ✅ Passed!');
 
-  console.log('\n🎉 ALL TESTS (INCLUDING MILESTONE 29 RELEVANCE ENGINE) PASSED SUCCESSFULLY!');
+  // Test 9: Milestone 30 Recency Guard - Suppresses stale nudge when user already transitioned to aligned video
+  console.log('Test 9: Milestone 30 Recency Guard - Suppresses stale nudge after self-correction');
+  const selfCorrectedPayload = {
+    intention: 'learn video editing',
+    remainingMinutes: 3,
+    targetDurationMinutes: 10,
+    timelineChunks: [
+      {
+        domain: 'youtube.com',
+        title: 'Healthy WHITE SAUCE Pasta Recipe | SECRET INGREDIENT HACK | Sanjyot Keer',
+        durationSeconds: 120, // Older distraction
+        start: Date.now() - 150000,
+        end: Date.now() - 30000
+      },
+      {
+        domain: 'youtube.com',
+        title: 'HOW TO EDIT A VIRAL VIDEO - Premiere Pro Masterclass',
+        durationSeconds: 30, // User already transitioned to aligned tutorial
+        start: Date.now() - 30000,
+        end: Date.now()
+      }
+    ]
+  };
+
+  const selfCorrectedDecision = await evaluateWithLocalSemantic(selfCorrectedPayload);
+  assert.strictEqual(selfCorrectedDecision.status, 'focused', 'Must be marked focused because user is currently on an aligned video');
+  assert.strictEqual(selfCorrectedDecision.nudge_warranted, false, 'Stale nudge MUST be suppressed when user already self-corrected');
+  console.log('  ✅ Passed!');
+
+  console.log('\n🎉 ALL TESTS (INCLUDING MILESTONE 30 RECENCY GUARD) PASSED SUCCESSFULLY!');
 }
 
 runTests().catch(err => {

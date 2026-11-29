@@ -261,6 +261,25 @@ export function extractSubjectKeywords(intention = '') {
 }
 
 /**
+ * Checks whether two words share a common linguistic stem (e.g. "edit" vs "editing", "code" vs "coding").
+ * Prevents false distractions when video titles use "edit" but user goal says "editing".
+ */
+export function stemsMatch(wordA = '', wordB = '') {
+  if (!wordA || !wordB) return false;
+  const a = wordA.toLowerCase();
+  const b = wordB.toLowerCase();
+  if (a === b) return true;
+  if (a.includes(b) || b.includes(a)) return true;
+  const stripSuffix = (w) => w.replace(/(ing|ed|s|es|er|tion|ment)$/i, '');
+  const stemA = stripSuffix(a);
+  const stemB = stripSuffix(b);
+  if (stemA.length >= 3 && stemB.length >= 3 && (stemA === stemB || stemA.startsWith(stemB) || stemB.startsWith(stemA))) {
+    return true;
+  }
+  return false;
+}
+
+/**
  * Determines whether a specific page or video title matches the user's specific focus goal (Milestone 29).
  * Resolves the issue where watching random YouTube videos (e.g. food/salad, gaming) slipped through.
  * 
@@ -293,8 +312,12 @@ export function isContentAlignedWithGoal(title = '', domain = '', category = '',
 
     // 2. If the user specified core subject keywords (e.g. "editing", "post training", "docker")
     if (subjectKeywords.length > 0) {
-      // Check if title matches ANY of the user's subject keywords
-      const matchesSubject = subjectKeywords.some(keyword => titleClean.includes(keyword));
+      const titleWords = titleClean.split(/[^a-z0-9]+/).filter(w => w.length >= 3);
+      // Check if title matches ANY of the user's subject keywords (direct substring or stem match)
+      const matchesSubject = subjectKeywords.some(keyword => {
+        if (titleClean.includes(keyword)) return true;
+        return titleWords.some(tw => stemsMatch(tw, keyword));
+      });
       if (matchesSubject) {
         return { aligned: true, reason: `Video matches goal topic: "${subjectKeywords.join(', ')}"` };
       }
@@ -421,6 +444,28 @@ export async function evaluateWithLocalSemantic(payload) {
 
   const distractionRatio = distractionDuration / totalDuration;
   const alignmentScore = Math.max(5, Math.min(100, Math.round((alignedDuration / totalDuration) * 100)));
+
+  // Recency Guard (Milestone 30): If the user already self-corrected to an aligned tab for >= 15s,
+  // do not penalize them or fire a stale nudge for an older past distraction!
+  const lastChunk = chunks.length > 0 ? chunks[chunks.length - 1] : null;
+  let isRecentChunkAligned = false;
+  if (lastChunk) {
+    const lastCheck = isContentAlignedWithGoal(lastChunk.title || '', lastChunk.domain || '', '', intention);
+    if (lastCheck.aligned && (lastChunk.durationSeconds || 0) >= 15) {
+      isRecentChunkAligned = true;
+    }
+  }
+
+  if (isRecentChunkAligned) {
+    return {
+      status: 'focused',
+      alignment_score: Math.max(75, alignmentScore),
+      nudge_warranted: false,
+      reasoning: `User self-corrected and is currently engaged in aligned content ("${lastChunk.title || lastChunk.domain}").`,
+      nudge_message: `Great focus! Keep building your momentum on "${payload.intention}".`,
+      category_breakdown: categoryDurations
+    };
+  }
 
   // Nudge triggered if user spent >= 15 seconds on distraction AND distraction is >= 30% of window
   // (or >= 10s if >= 80% of window is distraction)

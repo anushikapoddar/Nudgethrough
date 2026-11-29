@@ -204,7 +204,8 @@ export async function evaluateHeartbeat(isManualTrigger = false) {
   const lookbackMs = Math.max(5 * 60 * 1000, sessionElapsedMs);
   let timelineChunks = await getRecentTimelineChunks(lookbackMs);
 
-  // Fallback: If active tab is on an external site, check live alignment
+  // Live Alignment Check: Inspect the foreground active tab
+  let isCurrentlyAligned = false;
   if (activeDomain && !activeDomain.startsWith('chrome://') && !activeDomain.startsWith('chrome-extension://')) {
     let currentCategory = 'Other';
     try {
@@ -214,6 +215,8 @@ export async function evaluateHeartbeat(isManualTrigger = false) {
     }
 
     const alignment = isContentAlignedWithGoal(activeTitle, activeDomain, currentCategory, session.intention);
+    isCurrentlyAligned = alignment.aligned;
+
     if (!alignment.aligned) {
       setLastDistractingTabId(activeTab.id);
       const activeElapsedSecs = Math.max(60, Math.round(sessionElapsedMs / 1000));
@@ -227,6 +230,12 @@ export async function evaluateHeartbeat(isManualTrigger = false) {
           timestamp: now
         });
       }
+    } else {
+      setLastWorkTabId(activeTab.id);
+      setLastDistractingTabId(null);
+      try {
+        await chrome.alarms.clear(REACTIVE_DRIFT_ALARM_NAME);
+      } catch {}
     }
   }
 
@@ -266,6 +275,24 @@ export async function evaluateHeartbeat(isManualTrigger = false) {
     `   • Reasoning: ${aiDecision.reasoning}\n` +
     `   • Message: "${aiDecision.nudge_message}"`
   );
+
+  // Active Alignment Guard (Milestone 30):
+  // If the user's foreground tab is ALREADY on-task right now, suppress stale nudges!
+  if (isCurrentlyAligned && !isManualTrigger) {
+    console.log(`[NudgeThrough] 🛡️ Active Alignment Guard: User is currently on-task ("${activeTitle || activeDomain}"). Suppressing stale nudge.`);
+    try {
+      await chrome.alarms.clear(REACTIVE_DRIFT_ALARM_NAME);
+    } catch {}
+    return {
+      ...payload,
+      aiDecision: {
+        ...aiDecision,
+        status: 'focused',
+        nudge_warranted: false,
+        reasoning: `User is currently on-task with "${activeTitle || activeDomain}". Stale nudge suppressed.`
+      }
+    };
+  }
 
   // Deliver native Chrome Desktop Nudge if warranted (Milestone 20)
   if (aiDecision.nudge_warranted) {
