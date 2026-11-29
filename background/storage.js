@@ -3,9 +3,13 @@
  * Wraps chrome.storage.local with daily buckets and rolling chronological session chunks.
  */
 
+import { lookupCuratedCategory, STANDARD_CATEGORIES } from '../utils/categories.js';
+
 const DEFAULT_CUTOFF_HOUR = 4; // 4:00 AM default for night owls
 const TIMELINE_STORAGE_KEY = 'timeline_recent_chunks';
 const MAX_TIMELINE_AGE_MS = 48 * 60 * 60 * 1000; // Keep last 48 hours of rolling chunks
+const USER_CATEGORY_OVERRIDES_KEY = 'user_category_overrides';
+const CACHED_SITE_CATEGORIES_KEY = 'cached_site_categories';
 
 /**
  * Formats any Date object into a pure calendar key (usage_YYYY-MM-DD)
@@ -513,6 +517,133 @@ export async function clearTodayUsage() {
     console.error('[NudgeThrough] Failed to clear today usage:', error);
     return false;
   }
+}
+
+// -------------------------------------------------------------
+// Site Categories & Taxonomy Management (Milestone 26)
+// -------------------------------------------------------------
+
+/**
+ * Retrieves all user-defined category overrides.
+ * @returns {Promise<Record<string, string>>}
+ */
+export async function getUserCategoryOverrides() {
+  try {
+    const res = await chrome.storage.local.get(USER_CATEGORY_OVERRIDES_KEY);
+    return res[USER_CATEGORY_OVERRIDES_KEY] || {};
+  } catch (error) {
+    console.error('[NudgeThrough] Error fetching user category overrides:', error);
+    return {};
+  }
+}
+
+/**
+ * Sets a custom category override for a domain or app name.
+ * User choices take precedence over curated lists and AI classifications.
+ * 
+ * @param {string} domainOrApp 
+ * @param {string} category 
+ * @returns {Promise<boolean>}
+ */
+export async function setUserCategoryOverride(domainOrApp, category) {
+  if (!domainOrApp || !category) return false;
+  try {
+    const overrides = await getUserCategoryOverrides();
+    overrides[domainOrApp] = category;
+    await chrome.storage.local.set({ [USER_CATEGORY_OVERRIDES_KEY]: overrides });
+    console.log(`[NudgeThrough] 🏷️ User override set: "${domainOrApp}" -> [${category}]`);
+    return true;
+  } catch (error) {
+    console.error('[NudgeThrough] Failed to set category override:', error);
+    return false;
+  }
+}
+
+/**
+ * Removes a user category override, reverting the site to curated or AI classification.
+ * 
+ * @param {string} domainOrApp 
+ * @returns {Promise<boolean>}
+ */
+export async function removeUserCategoryOverride(domainOrApp) {
+  if (!domainOrApp) return false;
+  try {
+    const overrides = await getUserCategoryOverrides();
+    if (domainOrApp in overrides) {
+      delete overrides[domainOrApp];
+      await chrome.storage.local.set({ [USER_CATEGORY_OVERRIDES_KEY]: overrides });
+      console.log(`[NudgeThrough] 🏷️ User override removed for: "${domainOrApp}"`);
+    }
+    return true;
+  } catch (error) {
+    console.error('[NudgeThrough] Failed to remove category override:', error);
+    return false;
+  }
+}
+
+/**
+ * Retrieves the dictionary of AI-classified and cached site categories.
+ * @returns {Promise<Record<string, string>>}
+ */
+export async function getCachedSiteCategories() {
+  try {
+    const res = await chrome.storage.local.get(CACHED_SITE_CATEGORIES_KEY);
+    return res[CACHED_SITE_CATEGORIES_KEY] || {};
+  } catch (error) {
+    console.error('[NudgeThrough] Error fetching cached site categories:', error);
+    return {};
+  }
+}
+
+/**
+ * Saves an AI-classified category for an unknown domain or app into local cache.
+ * 
+ * @param {string} domainOrApp 
+ * @param {string} category 
+ * @returns {Promise<boolean>}
+ */
+export async function saveCachedSiteCategory(domainOrApp, category) {
+  if (!domainOrApp || !category) return false;
+  try {
+    const cached = await getCachedSiteCategories();
+    cached[domainOrApp] = category;
+    await chrome.storage.local.set({ [CACHED_SITE_CATEGORIES_KEY]: cached });
+    console.log(`[NudgeThrough] 💾 Cached site category: "${domainOrApp}" -> [${category}]`);
+    return true;
+  } catch (error) {
+    console.error('[NudgeThrough] Failed to cache site category:', error);
+    return false;
+  }
+}
+
+/**
+ * Resolves the effective category for a domain or app name using the 3-tier hierarchy:
+ * 1. User manual override (highest priority)
+ * 2. Curated offline dictionary (~200 top sites)
+ * 3. Model-inferred cache in storage
+ * 
+ * @param {string} domainOrApp 
+ * @returns {Promise<string|null>} Category string or null if unknown
+ */
+export async function getSiteCategory(domainOrApp) {
+  if (!domainOrApp || typeof domainOrApp !== 'string') return null;
+  const key = domainOrApp.trim();
+
+  // Tier 1: User override
+  const userOverrides = await getUserCategoryOverrides();
+  if (userOverrides[key]) return userOverrides[key];
+  if (userOverrides[key.toLowerCase()]) return userOverrides[key.toLowerCase()];
+
+  // Tier 2: Curated dictionary lookup
+  const curated = lookupCuratedCategory(key);
+  if (curated) return curated;
+
+  // Tier 3: Cached AI category from storage
+  const cached = await getCachedSiteCategories();
+  if (cached[key]) return cached[key];
+  if (cached[key.toLowerCase()]) return cached[key.toLowerCase()];
+
+  return null;
 }
 
 /**

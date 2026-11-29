@@ -3,6 +3,9 @@
  * Zero external dependencies — uses native fetch() inside the Manifest V3 Service Worker.
  */
 
+import { STANDARD_CATEGORIES } from './categories.js';
+import { getSiteCategory, saveCachedSiteCategory, getAIConfig } from '../background/storage.js';
+
 const GEMINI_DEFAULT_MODEL = 'gemini-1.5-flash';
 const OPENAI_DEFAULT_MODEL = 'gpt-4o-mini';
 
@@ -149,20 +152,10 @@ async function evaluateWithCloudOpenAI(payload, apiKey, model = OPENAI_DEFAULT_M
  * Evaluates with Chrome's Built-in Prompt API (Gemini Nano) if enabled in browser.
  */
 async function evaluateWithChromeNano(payload) {
-  // Check if Chrome built-in languageModel API is exposed
-  const aiHost = typeof ai !== 'undefined' ? ai : (globalThis.chrome?.aiOriginTrial || null);
-  if (!aiHost || !aiHost.languageModel) return null;
-
-  const capabilities = await aiHost.languageModel.capabilities();
-  if (capabilities.available === 'no') return null;
-
-  const session = await aiHost.languageModel.create({
-    systemPrompt: 'You are NudgeThrough, an AI focus coach. Output strict JSON only.'
-  });
-
   const prompt = buildEvaluationPrompt(payload);
-  const rawText = await session.prompt(prompt);
-  
+  const rawText = await promptOnDeviceNano(prompt, 'You are NudgeThrough, an AI focus coach. Output strict JSON only.');
+  if (!rawText) return null;
+
   // Extract JSON from response
   const jsonMatch = rawText.match(/\{[\s\S]*\}/);
   return jsonMatch ? JSON.parse(jsonMatch[0]) : null;
@@ -369,5 +362,213 @@ export async function testAIConnection(provider, apiKey, model) {
   } catch (error) {
     return { success: false, message: `Network/Fetch Error: ${error.message}` };
   }
+}
+
+// -------------------------------------------------------------
+// Site Category Classifier & Single-Shot Cache Engine (Milestone 26)
+// -------------------------------------------------------------
+
+/**
+ * Builds a constrained classification prompt for unknown sites and apps.
+ */
+function buildCategoryClassificationPrompt(domainOrApp, pageTitle = '') {
+  const allowed = STANDARD_CATEGORIES.join(', ');
+  return `You are a web classifier. Classify the website or web application into exactly ONE of these categories:
+[${allowed}]
+
+Website/App: "${domainOrApp}"${pageTitle ? `\nPage Title: "${pageTitle.slice(0, 100)}"` : ''}
+
+Rules:
+1. Return ONLY a strict JSON object: {"category": "<one of the exact categories listed above>"}
+2. Do not invent new categories unless none of the categories remotely fit.
+3. If unsure, choose "Other".`;
+}
+
+/**
+ * Executes a prompt against Chrome's Built-in AI (Prompt API / Gemini Nano).
+ * Supports both modern LanguageModel API and legacy ai.languageModel API.
+ */
+async function promptOnDeviceNano(prompt, systemPrompt = 'Output strict JSON only.') {
+  try {
+    // 1. Modern Chrome LanguageModel API
+    if (typeof globalThis.LanguageModel !== 'undefined' && typeof globalThis.LanguageModel.availability === 'function') {
+      const avail = await globalThis.LanguageModel.availability();
+      if (avail === 'readily' || avail === 'after-download') {
+        const session = await globalThis.LanguageModel.create({ systemPrompt });
+        return await session.prompt(prompt);
+      }
+    }
+
+    // 2. Legacy / Origin Trial ai.languageModel API
+    const aiHost = typeof ai !== 'undefined' ? ai : (globalThis.chrome?.aiOriginTrial || null);
+    if (aiHost && aiHost.languageModel) {
+      const capabilities = await aiHost.languageModel.capabilities();
+      if (capabilities.available !== 'no') {
+        const session = await aiHost.languageModel.create({ systemPrompt });
+        return await session.prompt(prompt);
+      }
+    }
+  } catch (err) {
+    console.debug('[NudgeThrough] On-Device Nano prompt failed:', err.message);
+  }
+  return null;
+}
+
+/**
+ * Single-shot classification using Google Gemini Cloud.
+ */
+async function classifyWithCloudGemini(domainOrApp, pageTitle, apiKey, model = GEMINI_DEFAULT_MODEL) {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const prompt = buildCategoryClassificationPrompt(domainOrApp, pageTitle);
+
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: prompt }] }],
+      generationConfig: {
+        responseMimeType: 'application/json',
+        temperature: 0.1
+      }
+    })
+  });
+
+  if (!response.ok) throw new Error(`Gemini classification failed: ${response.status}`);
+  const data = await response.json();
+  const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+  return text ? JSON.parse(text) : null;
+}
+
+/**
+ * Single-shot classification using OpenAI Cloud.
+ */
+async function classifyWithCloudOpenAI(domainOrApp, pageTitle, apiKey, model = OPENAI_DEFAULT_MODEL) {
+  const url = 'https://api.openai.com/v1/chat/completions';
+  const prompt = buildCategoryClassificationPrompt(domainOrApp, pageTitle);
+
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${apiKey}`
+    },
+    body: JSON.stringify({
+      model,
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: 'You are a web classifier. Output strict JSON only.' },
+        { role: 'user', content: prompt }
+      ],
+      temperature: 0.1
+    })
+  });
+
+  if (!response.ok) throw new Error(`OpenAI classification failed: ${response.status}`);
+  const data = await response.json();
+  const content = data?.choices?.[0]?.message?.content;
+  return content ? JSON.parse(content) : null;
+}
+
+/**
+ * Normalizes raw category output into our standard taxonomy,
+ * preventing duplicates or slight spelling variations.
+ */
+export function normalizeCategory(rawCategory) {
+  if (!rawCategory || typeof rawCategory !== 'string') return 'Other';
+  const trimmed = rawCategory.trim();
+
+  // Exact case-insensitive match against standard taxonomy
+  const directMatch = STANDARD_CATEGORIES.find(c => c.toLowerCase() === trimmed.toLowerCase());
+  if (directMatch) return directMatch;
+
+  // Semantic alias mappings
+  const lower = trimmed.toLowerCase();
+  if (lower.includes('video') || lower.includes('stream') || lower.includes('movie')) return 'Video';
+  if (lower.includes('social') || lower.includes('community') || lower.includes('chat')) return 'Social';
+  if (lower.includes('code') || lower.includes('dev') || lower.includes('program')) return 'Coding';
+  if (lower.includes('doc') || lower.includes('note') || lower.includes('write')) return 'Docs';
+  if (lower.includes('mail')) return 'Email';
+  if (lower.includes('shop') || lower.includes('store') || lower.includes('buy') || lower.includes('commerce')) return 'Shopping';
+  if (lower.includes('learn') || lower.includes('edu') || lower.includes('wiki') || lower.includes('reference')) return 'Reference';
+  if (lower.includes('game') || lower.includes('music') || lower.includes('entertain')) return 'Entertainment';
+  if (lower.includes('news') || lower.includes('press') || lower.includes('article') || lower.includes('journal')) return 'News';
+  if (lower.includes('productivity') || lower.includes('task') || lower.includes('project') || lower.includes('manage')) return 'Productivity';
+  if (lower.includes('meeting') || lower.includes('call') || lower.includes('conference')) return 'Communication';
+
+  return 'Other';
+}
+
+/**
+ * Classifies an unknown domain or app name using on-device Nano or Cloud AI,
+ * and caches the result permanently in chrome.storage.local (Milestone 26).
+ * 
+ * @param {string} domainOrApp - The domain or app name to classify
+ * @param {string} [pageTitle] - Optional page title for disambiguation
+ * @param {Object} [aiConfig] - Optional provider config
+ * @returns {Promise<string>} Validated category name
+ */
+export async function classifyUnknownSite(domainOrApp, pageTitle = '', aiConfig = null) {
+  if (!domainOrApp) return 'Other';
+
+  // 1. Fast path: check if already known in user overrides, curated list, or storage cache
+  const existing = await getSiteCategory(domainOrApp);
+  if (existing) return existing;
+
+  if (!aiConfig) {
+    try {
+      aiConfig = await getAIConfig();
+    } catch {
+      aiConfig = {};
+    }
+  }
+
+  let rawResult = null;
+
+  // 2. Try Chrome Built-in Nano first (zero latency, offline, private)
+  try {
+    const prompt = buildCategoryClassificationPrompt(domainOrApp, pageTitle);
+    const nanoRaw = await promptOnDeviceNano(prompt, 'You are a web classifier. Output strict JSON only.');
+    if (nanoRaw) {
+      const match = nanoRaw.match(/\{[\s\S]*\}/);
+      if (match) rawResult = JSON.parse(match[0]);
+    }
+  } catch (err) {
+    console.debug('[NudgeThrough] Nano classification unavailable:', err.message);
+  }
+
+  // 3. Try Cloud AI if user configured BYOK
+  if (!rawResult && aiConfig?.apiKey) {
+    try {
+      if (aiConfig.provider === 'gemini') {
+        rawResult = await classifyWithCloudGemini(domainOrApp, pageTitle, aiConfig.apiKey, aiConfig.model);
+      } else if (aiConfig.provider === 'openai') {
+        rawResult = await classifyWithCloudOpenAI(domainOrApp, pageTitle, aiConfig.apiKey, aiConfig.model);
+      }
+    } catch (err) {
+      console.warn('[NudgeThrough] Cloud classification failed:', err.message);
+    }
+  }
+
+  // 4. Normalize and validate result against standard taxonomy
+  const category = normalizeCategory(rawResult?.category || 'Other');
+
+  // 5. Cache the result in storage so this site is never queried again
+  await saveCachedSiteCategory(domainOrApp, category);
+
+  return category;
+}
+
+/**
+ * Unified getter: returns site category from the 3-tier hierarchy,
+ * or triggers a single-shot AI classification if not yet categorized.
+ * 
+ * @param {string} domainOrApp 
+ * @param {string} [pageTitle] 
+ * @returns {Promise<string>}
+ */
+export async function getOrClassifySiteCategory(domainOrApp, pageTitle = '') {
+  const existing = await getSiteCategory(domainOrApp);
+  if (existing) return existing;
+  return await classifyUnknownSite(domainOrApp, pageTitle);
 }
 
