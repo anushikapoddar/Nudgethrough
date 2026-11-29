@@ -8,6 +8,7 @@
  * @property {string} domain
  * @property {number} startTime - Unix timestamp in ms (Date.now())
  * @property {number | null} tabId - Chrome Tab ID being tracked
+ * @property {string} title - Page or video title (e.g. "Bridgerton | Official Trailer - YouTube")
  */
 
 /** @type {ActiveSession | null} */
@@ -35,14 +36,26 @@ export function getLastWorkTabId() {
 }
 
 /**
- * Transitions tracking from the current domain to a new domain.
- * If there was an ongoing session, computes and logs elapsed time.
+ * Updates the title of the currently tracked tab (e.g. when YouTube loads a new video title dynamically).
+ * @param {number} tabId 
+ * @param {string} title 
+ */
+export function updateCurrentTabTitle(tabId, title) {
+  if (currentSession && currentSession.tabId === tabId && title) {
+    currentSession.title = title;
+  }
+}
+
+/**
+ * Transitions tracking from the current domain to a new domain or new page.
+ * If there was an ongoing session, computes and logs elapsed time with its page title.
  * 
  * @param {string | null} newDomain - The new domain to start tracking, or null if pausing
  * @param {number | null} tabId - The Chrome Tab ID associated with this session
- * @returns {{ domain: string, durationSeconds: number, start: number, end: number } | null} Completed session record if any
+ * @param {string} [title=''] - The page or video title (Milestone 22)
+ * @returns {{ domain: string, title: string, durationSeconds: number, start: number, end: number } | null} Completed session record if any
  */
-export function transitionToDomain(newDomain, tabId = null) {
+export function transitionToDomain(newDomain, tabId = null, title = '') {
   const now = Date.now();
   let completedSession = null;
 
@@ -55,13 +68,14 @@ export function transitionToDomain(newDomain, tabId = null) {
     if (durationSeconds >= 1) {
       completedSession = {
         domain: currentSession.domain,
+        title: currentSession.title || '',
         durationSeconds,
         start: currentSession.startTime,
         end: now
       };
 
       console.log(
-        `[NudgeThrough] ⏱️ Left ${currentSession.domain} — Active Duration: ${durationSeconds}s (${formatDuration(durationSeconds)})`
+        `[NudgeThrough] ⏱️ Left ${currentSession.domain}${currentSession.title ? ` ("${currentSession.title}")` : ''} — Active Duration: ${durationSeconds}s (${formatDuration(durationSeconds)})`
       );
     }
   }
@@ -71,9 +85,10 @@ export function transitionToDomain(newDomain, tabId = null) {
     currentSession = {
       domain: newDomain,
       startTime: now,
-      tabId: tabId || null
+      tabId: tabId || null,
+      title: title || ''
     };
-    console.log(`[NudgeThrough] ▶️ Started tracking: ${newDomain} (Tab ID: ${tabId})`);
+    console.log(`[NudgeThrough] ▶️ Started tracking: ${newDomain}${title ? ` ("${title}")` : ''} (Tab ID: ${tabId})`);
   } else {
     currentSession = null;
     console.log(`[NudgeThrough] ⏸️ Tracking paused (No active tracked domain)`);
@@ -109,6 +124,7 @@ export function flushCurrentSession() {
   if (durationSeconds >= 1) {
     const flushed = {
       domain: currentSession.domain,
+      title: currentSession.title || '',
       durationSeconds,
       start: currentSession.startTime,
       end: now

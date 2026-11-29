@@ -175,6 +175,7 @@ export async function logTimelineChunk(chunk) {
 
   const newEntry = {
     domain: chunk.domain,
+    title: chunk.title || '',
     start,
     end,
     durationSeconds: chunk.durationSeconds
@@ -189,10 +190,14 @@ export async function logTimelineChunk(chunk) {
     if (
       lastEntry &&
       lastEntry.domain === newEntry.domain &&
-      Math.abs(newEntry.start - lastEntry.end) <= 10000
+      Math.abs(newEntry.start - lastEntry.end) <= 10000 &&
+      (!newEntry.title || !lastEntry.title || lastEntry.title === newEntry.title || lastEntry.title === 'YouTube')
     ) {
       lastEntry.end = Math.max(lastEntry.end, newEntry.end);
       lastEntry.durationSeconds += newEntry.durationSeconds;
+      if (newEntry.title && (!lastEntry.title || lastEntry.title === 'YouTube')) {
+        lastEntry.title = newEntry.title;
+      }
     } else {
       timeline.push(newEntry);
     }
@@ -204,7 +209,7 @@ export async function logTimelineChunk(chunk) {
     await chrome.storage.local.set({ [TIMELINE_STORAGE_KEY]: prunedTimeline });
 
     console.log(
-      `[NudgeThrough] 📜 Timeline logged: ${chunk.domain} (+${chunk.durationSeconds}s). Total chunks: ${prunedTimeline.length}`
+      `[NudgeThrough] 📜 Timeline logged: ${chunk.domain}${chunk.title ? ` ("${chunk.title}")` : ''} (+${chunk.durationSeconds}s). Total chunks: ${prunedTimeline.length}`
     );
   } catch (error) {
     console.error('[NudgeThrough] Failed to log timeline chunk:', error);
@@ -231,9 +236,17 @@ export async function getRecentTimelineChunks(lookbackMs = 10 * 60 * 1000) {
     const consolidated = [];
     for (const chunk of filtered) {
       const prev = consolidated.length > 0 ? consolidated[consolidated.length - 1] : null;
-      if (prev && prev.domain === chunk.domain && Math.abs(chunk.start - prev.end) <= 10000) {
+      if (
+        prev &&
+        prev.domain === chunk.domain &&
+        Math.abs(chunk.start - prev.end) <= 10000 &&
+        (!chunk.title || !prev.title || prev.title === chunk.title || prev.title === 'YouTube')
+      ) {
         prev.end = Math.max(prev.end, chunk.end);
         prev.durationSeconds += chunk.durationSeconds;
+        if (chunk.title && (!prev.title || prev.title === 'YouTube')) {
+          prev.title = chunk.title;
+        }
       } else {
         consolidated.push({ ...chunk });
       }
@@ -342,8 +355,21 @@ export async function endFocusSession(status = 'completed') {
     let distractionSeconds = 0;
     for (const chunk of timelineChunks) {
       const dom = (chunk.domain || '').toLowerCase();
+      const titleLower = (chunk.title || '').toLowerCase();
+
       if (DISTRACTION_SET.has(dom)) {
-        if (!(dom === 'youtube.com' && allowsVideo)) {
+        let isExempt = false;
+        if (dom === 'youtube.com') {
+          const educationalWords = ['tutorial', 'course', 'learn', 'how to', 'explained', 'guide', 'programming', 'lecture', 'doc'];
+          const isEducational = educationalWords.some(w => titleLower.includes(w));
+          const matchesIntention = intentionLower.split(/\s+/).some(w => w.length > 2 && titleLower.includes(w));
+          const isEntertainment = ['trailer', 'gameplay', 'gaming', 'series', 'netflix', 'bridgerton', 'highlights', 'prank', 'shorts', 'funny', 'music video'].some(w => titleLower.includes(w));
+
+          if ((allowsVideo || isEducational || matchesIntention) && !isEntertainment) {
+            isExempt = true;
+          }
+        }
+        if (!isExempt) {
           distractionSeconds += chunk.durationSeconds || 0;
         }
       }

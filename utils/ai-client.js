@@ -61,24 +61,26 @@ export async function evaluateTimelineSession(payload, aiConfig = {}) {
  */
 function buildEvaluationPrompt(payload) {
   return `You are NudgeThrough, an empathetic AI Focus Coach.
-Evaluate whether the user's browsing activity over the last 10 minutes aligns with their stated goal.
+Evaluate whether the user's browsing activity over their active focus session aligns with their stated goal.
 
 User Goal: "${payload.intention}"
 Time Remaining: ${payload.remainingMinutes} minutes (out of ${payload.targetDurationMinutes}m total)
-Recent Timeline Chunks:
+Recent Timeline Chunks (with page/video titles):
 ${JSON.stringify(payload.timelineChunks, null, 2)}
 
 Instructions:
-1. Compare the visited domains against the user's goal.
-2. Note that if the goal involves videos or music (e.g. "watch tutorial", "study with lofi"), YouTube or Spotify is aligned!
-3. If the user spent over 60 seconds on unrelated social media, entertainment, or gaming, set nudge_warranted to true.
+1. Examine BOTH the domain and the page/video title for each chunk.
+2. Differentiate educational vs entertainment content:
+   - For YouTube or media sites: if the video title relates to work, coding, tutorials, or study (e.g. "React Tutorial", "Lofi focus music"), it is ALIGNED.
+   - If the video or page title is purely entertainment, series, gaming, or trailers (e.g. "Bridgerton", "Gameplay", "Movie Trailer", "Comedy"), it is a DISTRACTION.
+3. If the user spent over 60 seconds on an unrelated distraction, set nudge_warranted to true.
 4. Output STRICT JSON only matching this schema:
 {
   "status": "focused" | "distracted" | "neutral",
   "alignment_score": number (0 to 100),
   "nudge_warranted": boolean,
-  "reasoning": "Brief explanation of evaluation",
-  "nudge_message": "Friendly, encouraging 1-sentence nudge directly addressing the user"
+  "reasoning": "Brief explanation noting the specific page/video title if distracted",
+  "nudge_message": "Friendly, encouraging 1-sentence nudge mentioning the video or page they drifted into"
 }`;
 }
 
@@ -206,16 +208,36 @@ export function evaluateWithLocalSemantic(payload) {
 
   for (const chunk of chunks) {
     const domain = (chunk.domain || '').toLowerCase();
+    const title = (chunk.title || '').trim();
+    const titleLower = title.toLowerCase();
     const dur = chunk.durationSeconds || 0;
     totalDuration += dur;
 
     const isDistraction = DISTRACTION_DOMAINS.has(domain);
-    const isAllowed = (isDistraction && domain === 'youtube.com' && allowsVideo) ||
-                      (isDistraction && (domain === 'x.com' || domain === 'twitter.com') && allowsSocial);
+    let isAllowed = false;
+
+    if (domain === 'youtube.com') {
+      const educationalWords = ['tutorial', 'course', 'learn', 'how to', 'explained', 'guide', 'programming', 'lecture', 'doc'];
+      const isEducational = educationalWords.some(w => titleLower.includes(w));
+      const matchesIntention = intentionWords.some(w => w.length > 2 && titleLower.includes(w));
+      const isEntertainment = ['trailer', 'gameplay', 'gaming', 'series', 'netflix', 'bridgerton', 'highlights', 'prank', 'shorts', 'funny', 'music video'].some(w => titleLower.includes(w));
+
+      if ((allowsVideo || isEducational || matchesIntention) && !isEntertainment) {
+        isAllowed = true;
+      }
+    } else if (domain === 'x.com' || domain === 'twitter.com') {
+      isAllowed = allowsSocial;
+    }
 
     if (isDistraction && !isAllowed) {
       distractionDuration += dur;
-      distractionMap[domain] = (distractionMap[domain] || 0) + dur;
+      if (!distractionMap[domain]) {
+        distractionMap[domain] = { seconds: 0, title: '' };
+      }
+      distractionMap[domain].seconds += dur;
+      if (title && (!distractionMap[domain].title || distractionMap[domain].title === 'YouTube')) {
+        distractionMap[domain].title = title;
+      }
     } else {
       alignedDuration += dur;
     }
@@ -223,11 +245,13 @@ export function evaluateWithLocalSemantic(payload) {
 
   // Find the primary distraction culprit
   let topDistractionDomain = '';
+  let topDistractionTitle = '';
   let topDistractionSeconds = 0;
-  for (const [dom, sec] of Object.entries(distractionMap)) {
-    if (sec > topDistractionSeconds) {
-      topDistractionSeconds = sec;
+  for (const [dom, data] of Object.entries(distractionMap)) {
+    if (data.seconds > topDistractionSeconds) {
+      topDistractionSeconds = data.seconds;
       topDistractionDomain = dom;
+      topDistractionTitle = data.title;
     }
   }
 
@@ -250,12 +274,17 @@ export function evaluateWithLocalSemantic(payload) {
 
   if (nudgeWarranted) {
     const mins = Math.max(1, Math.round(topDistractionSeconds / 60));
+    const cleanTitle = topDistractionTitle.replace(/\s*-\s*YouTube$/i, '').trim();
+    const targetLabel = cleanTitle && cleanTitle !== 'YouTube'
+      ? `"${cleanTitle}" on ${topDistractionDomain}`
+      : topDistractionDomain;
+
     return {
       status: 'distracted',
       alignment_score: alignmentScore,
       nudge_warranted: true,
-      reasoning: `Goal is "${payload.intention}", but spent ${formatDurationHelper(topDistractionSeconds)} on ${topDistractionDomain}.`,
-      nudge_message: `Looks like you drifted into ${topDistractionDomain} for ${mins}m. Ready to jump back to "${payload.intention}"? (${remainingMinutes}m left)`
+      reasoning: `Goal is "${payload.intention}", but spent ${formatDurationHelper(topDistractionSeconds)} on ${targetLabel}.`,
+      nudge_message: `Looks like you drifted into ${targetLabel} for ${mins}m. Ready to jump back to "${payload.intention}"? (${remainingMinutes}m left)`
     };
   }
 

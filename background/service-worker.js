@@ -7,7 +7,8 @@ import {
   resetCurrentSessionTimer, 
   isCurrentTab,
   setLastWorkTabId,
-  getLastWorkTabId
+  getLastWorkTabId,
+  updateCurrentTabTitle
 } from './tracker.js';
 import { 
   recordDomainUsage, 
@@ -366,8 +367,13 @@ chrome.tabs.onActivated.addListener(async (activeInfo) => {
  * Handle URL Navigation within active tab
  */
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
-  if (tab.active && changeInfo.url) {
-    await handleTab(tab);
+  if (tab.active) {
+    if (changeInfo.title) {
+      updateCurrentTabTitle(tabId, changeInfo.title);
+    }
+    if (changeInfo.url) {
+      await handleTab(tab);
+    }
   }
 });
 
@@ -672,7 +678,8 @@ async function handleTab(tab) {
     setLastWorkTabId(tabId);
   }
 
-  const completedSession = transitionToDomain(domain, tabId);
+  const title = tab && tab.title ? tab.title : '';
+  const completedSession = transitionToDomain(domain, tabId, title);
 
   if (completedSession) {
     await recordDomainUsage(completedSession.domain, completedSession.durationSeconds);
