@@ -34,8 +34,9 @@ console.log('[NudgeThrough] Background service worker initialized with Timeline 
 
 const FOCUS_ALARM_NAME = 'focus-eval-alarm';
 const SESSION_END_ALARM_NAME = 'focus-session-completed-alarm';
-const EVALUATION_INTERVAL_MINUTES = 10;
-const NUDGE_COOLDOWN_MS = 3 * 60 * 1000; // 3-minute cooldown between desktop notifications
+const REACTIVE_DRIFT_ALARM_NAME = 'focus-reactive-drift-alarm';
+const EVALUATION_INTERVAL_MINUTES = 2; // Fast 2-minute evaluation cycle (Milestone 23)
+const NUDGE_COOLDOWN_MS = 2 * 60 * 1000; // 2-minute cooldown between desktop notifications
 let lastNudgeTime = 0;
 const NOTIF_ID_PREFIX = 'nudgethrough_nudge_';
 
@@ -115,6 +116,7 @@ export async function startHeartbeatAlarm() {
 export async function stopHeartbeatAlarm() {
   await chrome.alarms.clear(FOCUS_ALARM_NAME);
   await chrome.alarms.clear(SESSION_END_ALARM_NAME);
+  await chrome.alarms.clear(REACTIVE_DRIFT_ALARM_NAME);
   console.log('[NudgeThrough] ⏰ Focus session alarms cleared.');
 }
 
@@ -212,7 +214,7 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
 
   const now = Date.now();
   if (!isManualTrigger && (now - lastNudgeTime) < NUDGE_COOLDOWN_MS) {
-    console.log('[NudgeThrough] ⏳ Desktop notification suppressed by 3-minute cooldown.');
+    console.log('[NudgeThrough] ⏳ Desktop notification suppressed by 2-minute cooldown.');
     return false;
   }
 
@@ -314,7 +316,8 @@ chrome.notifications.onButtonClicked.addListener(async (notifId, buttonIndex) =>
  * Listener for Chrome Alarms
  */
 chrome.alarms.onAlarm.addListener(async (alarm) => {
-  if (alarm.name === FOCUS_ALARM_NAME) {
+  if (alarm.name === FOCUS_ALARM_NAME || alarm.name === REACTIVE_DRIFT_ALARM_NAME) {
+    console.log(`[NudgeThrough] ⏰ Focus evaluation alarm triggered (${alarm.name}).`);
     await evaluateHeartbeat(false);
   } else if (alarm.name === SESSION_END_ALARM_NAME) {
     console.log('[NudgeThrough] 🏁 Focus session goal time reached via alarm. Concluding session & archiving debrief.');
@@ -685,5 +688,20 @@ async function handleTab(tab) {
     await recordDomainUsage(completedSession.domain, completedSession.durationSeconds);
     await logTimelineChunk(completedSession);
     await updateToolbarBadge();
+  }
+
+  // Reactive drift watchdog during active focus sessions (Milestone 23)
+  try {
+    const activeSession = await getActiveFocusSession();
+    if (activeSession && activeSession.status === 'active') {
+      if (domain && DISTRACTION_SET.has(domain)) {
+        chrome.alarms.create(REACTIVE_DRIFT_ALARM_NAME, { delayInMinutes: 1.5 });
+        console.log(`[NudgeThrough] ⚠️ Distraction tab active (${domain}). Reactive drift watchdog armed (1.5m).`);
+      } else {
+        chrome.alarms.clear(REACTIVE_DRIFT_ALARM_NAME);
+      }
+    }
+  } catch (watchdogErr) {
+    console.debug('[NudgeThrough] Drift watchdog check error:', watchdogErr);
   }
 }
