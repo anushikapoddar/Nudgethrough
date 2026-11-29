@@ -422,24 +422,36 @@ export async function evaluateWithLocalSemantic(payload) {
   const distractionRatio = distractionDuration / totalDuration;
   const alignmentScore = Math.max(5, Math.min(100, Math.round((alignedDuration / totalDuration) * 100)));
 
-  // Nudge triggered if user spent >= 30 seconds on distraction AND distraction is >= 30% of window
-  const nudgeWarranted = distractionDuration >= 30 && distractionRatio >= 0.3;
+  // Nudge triggered if user spent >= 15 seconds on distraction AND distraction is >= 30% of window
+  // (or >= 10s if >= 80% of window is distraction)
+  const nudgeWarranted = (distractionDuration >= 15 && distractionRatio >= 0.3) || (distractionDuration >= 10 && distractionRatio >= 0.8);
+
+  const cleanTitle = topDistractionTitle.replace(/\s*-\s*YouTube$/i, '').trim();
+  const targetLabel = cleanTitle && cleanTitle !== 'YouTube'
+    ? `"${cleanTitle}" on ${topDistractionDomain}`
+    : topDistractionDomain;
+  const categoryLabel = topDistractionCategory ? `[${topDistractionCategory}] ` : '';
 
   if (nudgeWarranted) {
     const mins = Math.max(1, Math.round(topDistractionSeconds / 60));
-    const cleanTitle = topDistractionTitle.replace(/\s*-\s*YouTube$/i, '').trim();
-    const targetLabel = cleanTitle && cleanTitle !== 'YouTube'
-      ? `"${cleanTitle}" on ${topDistractionDomain}`
-      : topDistractionDomain;
-
-    const categoryLabel = topDistractionCategory ? `[${topDistractionCategory}] ` : '';
-
     return {
       status: 'distracted',
       alignment_score: alignmentScore,
       nudge_warranted: true,
       reasoning: `Goal is "${payload.intention}", but spent ${formatDurationHelper(topDistractionSeconds)} on ${categoryLabel}${targetLabel}.`,
-      nudge_message: `Looks like you drifted into ${categoryLabel}${targetLabel} for ${mins}m. Ready to jump back to "${payload.intention}"? (${remainingMinutes}m left)`,
+      nudge_message: `Looks like you drifted into ${categoryLabel}${targetLabel}. Ready to jump back to "${payload.intention}"? (${remainingMinutes}m left)`,
+      category_breakdown: categoryDurations
+    };
+  }
+
+  // If there was noticeable distraction but under the trigger threshold, reflect drifting status
+  if (distractionDuration > 5 && distractionRatio >= 0.3) {
+    return {
+      status: 'drifting',
+      alignment_score: alignmentScore,
+      nudge_warranted: false,
+      reasoning: `Brief drift into ${categoryLabel}${targetLabel} (${distractionDuration}s). Monitoring focus.`,
+      nudge_message: `Brief drift detected. Keep your focus on "${payload.intention}".`,
       category_breakdown: categoryDurations
     };
   }
