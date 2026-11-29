@@ -3,7 +3,7 @@
  * Zero external dependencies — uses native fetch() inside the Manifest V3 Service Worker.
  */
 
-import { STANDARD_CATEGORIES } from './categories.js';
+import { STANDARD_CATEGORIES, lookupCuratedCategory } from './categories.js';
 import { getSiteCategory, saveCachedSiteCategory, getAIConfig } from '../background/storage.js';
 
 const GEMINI_DEFAULT_MODEL = 'gemini-1.5-flash';
@@ -55,7 +55,7 @@ export async function evaluateTimelineSession(payload, aiConfig = {}) {
   }
 
   // Tier 3: Local Semantic Classifier (100% Offline, Zero-Cost, Instant Fallback)
-  const localDecision = evaluateWithLocalSemantic(payload);
+  const localDecision = await evaluateWithLocalSemantic(payload);
   return { ...localDecision, engine_used: 'local-semantic' };
 }
 
@@ -162,70 +162,145 @@ async function evaluateWithChromeNano(payload) {
 }
 
 /**
- * High-performance, zero-latency Local Semantic Classifier (Offline Engine).
- * Categorizes visited domains against user intention semantics.
+ * Resolves which categories are considered aligned (productive) for a given user goal (Milestone 27).
+ * Maps intent keywords and context to allowed taxonomy categories.
+ * 
+ * @param {string} intention - User's stated focus intention
+ * @returns {Set<string>} Set of aligned category names
  */
-export function evaluateWithLocalSemantic(payload) {
-  const intention = (payload.intention || '').toLowerCase();
+export function resolveAlignedCategories(intention = '') {
+  const text = (intention || '').toLowerCase();
+  const words = text.split(/[\s,._-]+/).filter(Boolean);
+
+  // Core work & productivity categories are aligned by default in any focus block
+  const aligned = new Set(['Docs', 'Coding', 'Reference', 'Productivity']);
+
+  // Communication & Email
+  const allowsComms = words.some(w => [
+    'email', 'inbox', 'mail', 'slack', 'message', 'meeting', 'client',
+    'team', 'chat', 'sync', 'call', 'reply', 'respond', 'communication'
+  ].includes(w));
+  if (allowsComms) {
+    aligned.add('Email');
+    aligned.add('Communication');
+  }
+
+  // Video
+  const allowsVideo = words.some(w => [
+    'video', 'youtube', 'tutorial', 'watch', 'lecture', 'course',
+    'learn', 'class', 'study', 'stream', 'explanation', 'guide'
+  ].includes(w));
+  if (allowsVideo) {
+    aligned.add('Video');
+  }
+
+  // Social
+  const allowsSocial = words.some(w => [
+    'social', 'marketing', 'post', 'tweet', 'x', 'twitter', 'reddit',
+    'linkedin', 'community', 'campaign', 'outreach', 'branding', 'audience', 'growth'
+  ].includes(w));
+  if (allowsSocial) {
+    aligned.add('Social');
+  }
+
+  // Shopping
+  const allowsShopping = words.some(w => [
+    'shop', 'shopping', 'buy', 'order', 'purchase', 'gift', 'amazon', 'store', 'cart', 'supplies'
+  ].includes(w));
+  if (allowsShopping) {
+    aligned.add('Shopping');
+  }
+
+  // Entertainment / Music
+  const allowsEntertainment = words.some(w => [
+    'music', 'podcast', 'lofi', 'listen', 'audio', 'relax', 'sound'
+  ].includes(w));
+  if (allowsEntertainment) {
+    aligned.add('Entertainment');
+  }
+
+  // News
+  const allowsNews = words.some(w => [
+    'news', 'article', 'journal', 'paper', 'current', 'events', 'reading'
+  ].includes(w));
+  if (allowsNews) {
+    aligned.add('News');
+  }
+
+  return aligned;
+}
+
+/**
+ * Category-Aware Semantic Focus Classifier (Milestone 27).
+ * Compares browsing time across category buckets against the user's focus goal.
+ * Resolves each site/app via 3-tier taxonomy (User Overrides -> Curated -> Cached AI).
+ * 
+ * @param {Object} payload - Session intention, remaining minutes, timeline chunks
+ * @returns {Promise<Object>} Evaluated decision object with category breakdown
+ */
+export async function evaluateWithLocalSemantic(payload) {
+  const intention = (payload.intention || '').trim();
+  const intentionLower = intention.toLowerCase();
   const chunks = Array.isArray(payload.timelineChunks) ? payload.timelineChunks : [];
   const remainingMinutes = payload.remainingMinutes || 0;
 
-  // Domain Category Taxonomy
-  const DISTRACTION_DOMAINS = new Set([
-    'youtube.com', 'instagram.com', 'x.com', 'twitter.com', 'tiktok.com',
-    'reddit.com', 'netflix.com', 'facebook.com', 'twitch.tv', 'pinterest.com',
-    'threads.net', 'disneyplus.com', 'hulu.com', 'primevideo.com'
-  ]);
-
-  const WORK_DEV_DOMAINS = new Set([
-    'github.com', 'gitlab.com', 'stackoverflow.com', 'developer.mozilla.org',
-    'npmjs.com', 'localhost', '127.0.0.1', 'codepen.io', 'replit.com',
-    'leetcode.com', 'huggingface.co', 'claude.ai', 'chatgpt.com', 'google.com'
-  ]);
-
-  const PRODUCTIVITY_DOMAINS = new Set([
-    'docs.google.com', 'drive.google.com', 'notion.so', 'figma.com',
-    'linear.app', 'jira.com', 'trello.com', 'asana.com', 'miro.com',
-    'coda.io', 'slack.com', 'canvas.instructure.com'
-  ]);
-
-  // Check if user intention explicitly legitimizes entertainment/video/music
-  const intentionWords = intention.split(/\s+/);
-  const allowsVideo = intentionWords.some(w => ['video', 'youtube', 'tutorial', 'watch', 'lecture', 'course'].includes(w));
-  const allowsSocial = intentionWords.some(w => ['social', 'marketing', 'post', 'tweet', 'x', 'twitter'].includes(w));
+  // Resolve which categories align with user intention
+  const alignedCategories = resolveAlignedCategories(intentionLower);
+  const intentionWords = intentionLower.split(/[\s,._-]+/).filter(Boolean);
+  const allowsVideo = alignedCategories.has('Video');
 
   let totalDuration = 0;
   let alignedDuration = 0;
   let distractionDuration = 0;
+
+  const categoryDurations = {};
   const distractionMap = {};
 
   for (const chunk of chunks) {
     const domain = (chunk.domain || '').toLowerCase();
+    const appName = chunk.appName || null;
     const title = (chunk.title || '').trim();
     const titleLower = title.toLowerCase();
     const dur = chunk.durationSeconds || 0;
     totalDuration += dur;
 
-    const isDistraction = DISTRACTION_DOMAINS.has(domain);
-    let isAllowed = false;
-
-    if (domain === 'youtube.com') {
-      const educationalWords = ['tutorial', 'course', 'learn', 'how to', 'explained', 'guide', 'programming', 'lecture', 'doc'];
-      const isEducational = educationalWords.some(w => titleLower.includes(w));
-      const matchesIntention = intentionWords.some(w => w.length > 2 && titleLower.includes(w));
-      const isEntertainment = ['trailer', 'gameplay', 'gaming', 'series', 'netflix', 'bridgerton', 'highlights', 'prank', 'shorts', 'funny', 'music video'].some(w => titleLower.includes(w));
-
-      if ((allowsVideo || isEducational || matchesIntention) && !isEntertainment) {
-        isAllowed = true;
-      }
-    } else if (domain === 'x.com' || domain === 'twitter.com') {
-      isAllowed = allowsSocial;
+    // 1. Resolve site/app category using 3-tier hierarchy (overrides -> curated -> cache)
+    let category = null;
+    try {
+      category = (await getSiteCategory(appName || domain)) || lookupCuratedCategory(domain) || 'Other';
+    } catch {
+      category = lookupCuratedCategory(domain) || 'Other';
     }
 
-    if (isDistraction && !isAllowed) {
+    categoryDurations[category] = (categoryDurations[category] || 0) + dur;
+
+    // 2. Check if this chunk is aligned with the session goal
+    let isChunkAligned = alignedCategories.has(category);
+
+    // Special content-aware check for Video (e.g. YouTube):
+    if (category === 'Video') {
+      const educationalWords = ['tutorial', 'course', 'learn', 'how to', 'explained', 'guide', 'programming', 'lecture', 'doc', 'code'];
+      const isEducational = educationalWords.some(w => titleLower.includes(w));
+      const matchesGoal = intentionWords.some(w => w.length > 2 && titleLower.includes(w));
+      const isEntertainment = ['trailer', 'gameplay', 'gaming', 'series', 'netflix', 'bridgerton', 'highlights', 'prank', 'shorts', 'funny', 'music video'].some(w => titleLower.includes(w));
+
+      if (isEntertainment) {
+        isChunkAligned = false;
+      } else if (allowsVideo || isEducational || matchesGoal) {
+        isChunkAligned = true;
+      } else {
+        isChunkAligned = false;
+      }
+    } else if (category === 'Email' || category === 'Communication') {
+      // Brief email/comms during work is tolerated (aligned)
+      isChunkAligned = true;
+    }
+
+    // 3. Accumulate aligned vs distraction metrics
+    if (!isChunkAligned) {
       distractionDuration += dur;
       if (!distractionMap[domain]) {
-        distractionMap[domain] = { seconds: 0, title: '' };
+        distractionMap[domain] = { seconds: 0, title: '', category };
       }
       distractionMap[domain].seconds += dur;
       if (title && (!distractionMap[domain].title || distractionMap[domain].title === 'YouTube')) {
@@ -239,30 +314,33 @@ export function evaluateWithLocalSemantic(payload) {
   // Find the primary distraction culprit
   let topDistractionDomain = '';
   let topDistractionTitle = '';
+  let topDistractionCategory = '';
   let topDistractionSeconds = 0;
   for (const [dom, data] of Object.entries(distractionMap)) {
     if (data.seconds > topDistractionSeconds) {
       topDistractionSeconds = data.seconds;
       topDistractionDomain = dom;
       topDistractionTitle = data.title;
+      topDistractionCategory = data.category || 'Distraction';
     }
   }
 
-  // If no browsing happened in window (user working in IDE/terminal/reading)
+  // If no browsing happened in window (user working in IDE/terminal/reading offline)
   if (totalDuration === 0) {
     return {
       status: 'focused',
       alignment_score: 95,
       nudge_warranted: false,
       reasoning: `Deep offline work detected for goal: "${payload.intention}".`,
-      nudge_message: `Great focus! Keep building your momentum on "${payload.intention}".`
+      nudge_message: `Great focus! Keep building your momentum on "${payload.intention}".`,
+      category_breakdown: categoryDurations
     };
   }
 
   const distractionRatio = distractionDuration / totalDuration;
   const alignmentScore = Math.max(5, Math.min(100, Math.round((alignedDuration / totalDuration) * 100)));
 
-  // Nudge triggered if user spent >= 30 seconds on distraction AND distraction is > 30% of window
+  // Nudge triggered if user spent >= 30 seconds on distraction AND distraction is >= 30% of window
   const nudgeWarranted = distractionDuration >= 30 && distractionRatio >= 0.3;
 
   if (nudgeWarranted) {
@@ -272,12 +350,15 @@ export function evaluateWithLocalSemantic(payload) {
       ? `"${cleanTitle}" on ${topDistractionDomain}`
       : topDistractionDomain;
 
+    const categoryLabel = topDistractionCategory ? `[${topDistractionCategory}] ` : '';
+
     return {
       status: 'distracted',
       alignment_score: alignmentScore,
       nudge_warranted: true,
-      reasoning: `Goal is "${payload.intention}", but spent ${formatDurationHelper(topDistractionSeconds)} on ${targetLabel}.`,
-      nudge_message: `Looks like you drifted into ${targetLabel} for ${mins}m. Ready to jump back to "${payload.intention}"? (${remainingMinutes}m left)`
+      reasoning: `Goal is "${payload.intention}", but spent ${formatDurationHelper(topDistractionSeconds)} on ${categoryLabel}${targetLabel}.`,
+      nudge_message: `Looks like you drifted into ${categoryLabel}${targetLabel} for ${mins}m. Ready to jump back to "${payload.intention}"? (${remainingMinutes}m left)`,
+      category_breakdown: categoryDurations
     };
   }
 
@@ -285,8 +366,52 @@ export function evaluateWithLocalSemantic(payload) {
     status: 'focused',
     alignment_score: alignmentScore,
     nudge_warranted: false,
-    reasoning: `Browsing activity aligns with your stated focus goal "${payload.intention}".`,
-    nudge_message: `Solid focus! You're making steady progress on "${payload.intention}".`
+    reasoning: `Browsing activity aligns with your focus categories for "${payload.intention}".`,
+    nudge_message: `Solid focus! You're making steady progress on "${payload.intention}".`,
+    category_breakdown: categoryDurations
+  };
+}
+
+/**
+ * Detects whether Chrome's Built-in On-Device AI (Gemini Nano) is available.
+ * Checks modern globalThis.LanguageModel API first, then falls back to legacy globalThis.ai.languageModel.
+ * 
+ * @returns {Promise<{ available: boolean, status: string, apiVersion: string }>}
+ */
+export async function getNanoModelAvailability() {
+  // 1. Current Chrome standard (LanguageModel)
+  if (typeof globalThis.LanguageModel !== 'undefined' && typeof globalThis.LanguageModel.availability === 'function') {
+    try {
+      const avail = await globalThis.LanguageModel.availability();
+      return {
+        available: avail === 'readily' || avail === 'after-download',
+        status: avail,
+        apiVersion: 'LanguageModel-v2'
+      };
+    } catch (e) {
+      console.debug('[NudgeThrough] LanguageModel.availability check error:', e.message);
+    }
+  }
+
+  // 2. Legacy / Origin Trial (ai.languageModel)
+  const aiHost = typeof ai !== 'undefined' ? ai : (globalThis.chrome?.aiOriginTrial || null);
+  if (aiHost && aiHost.languageModel && typeof aiHost.languageModel.capabilities === 'function') {
+    try {
+      const caps = await aiHost.languageModel.capabilities();
+      return {
+        available: caps.available !== 'no',
+        status: caps.available,
+        apiVersion: 'ai.languageModel-v1'
+      };
+    } catch (e) {
+      console.debug('[NudgeThrough] ai.languageModel.capabilities check error:', e.message);
+    }
+  }
+
+  return {
+    available: false,
+    status: 'unavailable',
+    apiVersion: 'none'
   };
 }
 

@@ -28,9 +28,11 @@ import {
   clearLastDebrief,
   getAIConfig,
   setAIConfig,
-  clearAIConfig
+  clearAIConfig,
+  getSiteCategory
 } from './storage.js';
-import { testAIConnection, evaluateTimelineSession } from '../utils/ai-client.js';
+import { testAIConnection, evaluateTimelineSession, resolveAlignedCategories } from '../utils/ai-client.js';
+import { lookupCuratedCategory } from '../utils/categories.js';
 
 console.log('[NudgeThrough] Background service worker initialized with Timeline & Focus Engine (V1).');
 
@@ -834,10 +836,36 @@ async function handleTab(tab) {
   const domain = tab && tab.url ? extractDomain(tab.url) : null;
   const tabId = tab ? tab.id : null;
 
-  // Track work tab vs distracting tab (Milestone 24)
-  const DISTRACTION_SET = new Set(['youtube.com', 'instagram.com', 'x.com', 'twitter.com', 'tiktok.com', 'reddit.com', 'facebook.com', 'netflix.com']);
+  // Dynamic Category & Goal-Aware Distraction Detection (Milestone 27)
+  let isDistraction = false;
+  let activeSession = null;
+  let currentCategory = 'Other';
+  try {
+    activeSession = await getActiveFocusSession();
+  } catch {}
+
   if (domain && !domain.startsWith('chrome://') && !domain.startsWith('chrome-extension://')) {
-    if (DISTRACTION_SET.has(domain)) {
+    try {
+      currentCategory = (await getSiteCategory(domain)) || lookupCuratedCategory(domain) || 'Other';
+    } catch {
+      currentCategory = lookupCuratedCategory(domain) || 'Other';
+    }
+
+    const alignedCategories = resolveAlignedCategories(activeSession?.intention || '');
+
+    // Sites in unaligned leisure/entertainment categories are flagged as distracting
+    if (!alignedCategories.has(currentCategory) && ['Social', 'Shopping', 'Entertainment', 'Video'].includes(currentCategory)) {
+      if (currentCategory === 'Video') {
+        const titleLower = (tab?.title || '').toLowerCase();
+        const educationalWords = ['tutorial', 'course', 'learn', 'how to', 'explained', 'guide', 'programming', 'lecture', 'doc', 'code'];
+        const isEducational = educationalWords.some(w => titleLower.includes(w));
+        isDistraction = !isEducational;
+      } else {
+        isDistraction = true;
+      }
+    }
+
+    if (isDistraction) {
       setLastDistractingTabId(tabId);
     } else {
       setLastWorkTabId(tabId);
@@ -855,19 +883,18 @@ async function handleTab(tab) {
 
   // Reactive drift watchdog & in-flight trigger during active focus sessions
   try {
-    const activeSession = await getActiveFocusSession();
     if (activeSession && activeSession.status === 'active') {
-      if (domain && DISTRACTION_SET.has(domain)) {
+      if (domain && isDistraction) {
         // 1. Arm the reactive alarm only if not already ticking (avoids reset on URL change)
         const existingAlarm = await chrome.alarms.get(REACTIVE_DRIFT_ALARM_NAME);
         if (!existingAlarm) {
           chrome.alarms.create(REACTIVE_DRIFT_ALARM_NAME, { delayInMinutes: 1 });
-          console.log(`[NudgeThrough] ⚠️ Distraction tab active (${domain}). Reactive drift watchdog armed (1m).`);
+          console.log(`[NudgeThrough] ⚠️ Distraction tab active (${domain} [${currentCategory}]). Reactive drift watchdog armed (1m).`);
         }
 
         // 2. Immediate in-flight check: If already on a distraction for >= 60s, evaluate immediately!
         const inFlight = getCurrentSession();
-        if (inFlight && inFlight.domain && DISTRACTION_SET.has(inFlight.domain)) {
+        if (inFlight && inFlight.domain) {
           const inFlightSecs = Math.round((Date.now() - inFlight.startTime) / 1000);
           if (inFlightSecs >= 60) {
             console.log(`[NudgeThrough] 🚨 Distraction sustained for ${inFlightSecs}s. Triggering immediate evaluation!`);

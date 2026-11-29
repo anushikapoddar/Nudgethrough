@@ -1,0 +1,145 @@
+import assert from 'node:assert';
+
+// Mock minimal chrome.storage for tests
+const mockStorage = {};
+globalThis.chrome = {
+  storage: {
+    local: {
+      get: async (keys) => {
+        if (typeof keys === 'string') return { [keys]: mockStorage[keys] };
+        if (Array.isArray(keys)) {
+          const res = {};
+          keys.forEach(k => { res[k] = mockStorage[k]; });
+          return res;
+        }
+        return { ...mockStorage };
+      },
+      set: async (items) => { Object.assign(mockStorage, items); },
+      remove: async (keys) => {
+        const arr = Array.isArray(keys) ? keys : [keys];
+        arr.forEach(k => delete mockStorage[k]);
+      }
+    }
+  }
+};
+
+const {
+  resolveAlignedCategories,
+  evaluateWithLocalSemantic,
+  getNanoModelAvailability
+} = await import('../utils/ai-client.js');
+
+async function runTests() {
+  console.log('🧪 Starting Milestone 27 Evaluator & Nano Modernization Tests...\n');
+
+  // Test 1: Goal Intent Category Resolution
+  console.log('Test 1: resolveAlignedCategories maps goals to correct categories');
+  
+  const codingGoal = resolveAlignedCategories('Build Chrome extension in React');
+  assert(codingGoal.has('Coding'), 'Coding should be aligned');
+  assert(codingGoal.has('Docs'), 'Docs should be aligned');
+  assert(!codingGoal.has('Social'), 'Social should NOT be aligned for coding');
+  assert(!codingGoal.has('Shopping'), 'Shopping should NOT be aligned for coding');
+  assert(!codingGoal.has('Video'), 'Video should NOT be aligned unless requested');
+
+  const videoGoal = resolveAlignedCategories('Watch Docker tutorial on youtube');
+  assert(videoGoal.has('Video'), 'Video SHOULD be aligned for tutorial watching');
+  assert(!videoGoal.has('Social'), 'Social should NOT be aligned');
+  assert(!videoGoal.has('Shopping'), 'Shopping should NOT be aligned');
+
+  const marketingGoal = resolveAlignedCategories('Social media marketing campaign on Twitter and Reddit');
+  assert(marketingGoal.has('Social'), 'Social SHOULD be aligned for social marketing');
+
+  const shoppingGoal = resolveAlignedCategories('Order office supplies and buy groceries on amazon');
+  assert(shoppingGoal.has('Shopping'), 'Shopping SHOULD be aligned for shopping goal');
+  console.log('  ✅ Passed!');
+
+  // Test 2: Category-Aware Local Semantic Evaluation - Focused Session
+  console.log('Test 2: Focused session (Docs + Reference for writing thesis)');
+  const focusedPayload = {
+    intention: 'Write economics research thesis',
+    remainingMinutes: 20,
+    targetDurationMinutes: 30,
+    timelineChunks: [
+      { domain: 'docs.google.com', appName: 'Google Docs', title: 'Economics Thesis - Draft', durationSeconds: 600 },
+      { domain: 'wikipedia.org', appName: null, title: 'Macroeconomics - Wikipedia', durationSeconds: 300 }
+    ]
+  };
+  const focusedDecision = await evaluateWithLocalSemantic(focusedPayload);
+  assert.strictEqual(focusedDecision.status, 'focused');
+  assert.strictEqual(focusedDecision.nudge_warranted, false);
+  assert.strictEqual(focusedDecision.alignment_score, 100);
+  assert(focusedDecision.category_breakdown['Docs'] >= 600);
+  assert(focusedDecision.category_breakdown['Reference'] >= 300);
+  console.log('  ✅ Passed!');
+
+  // Test 3: Category-Aware Local Semantic Evaluation - Distracted Session (Shopping during coding)
+  console.log('Test 3: Distracted session (Shopping during coding block)');
+  const distractedPayload = {
+    intention: 'Build Chrome extension in JavaScript',
+    remainingMinutes: 10,
+    targetDurationMinutes: 25,
+    timelineChunks: [
+      { domain: 'github.com', appName: null, title: 'anushikapoddar/NudgeThrough', durationSeconds: 60 },
+      { domain: 'amazon.com', appName: null, title: 'Mechanical Keyboards - Amazon.com', durationSeconds: 300 }
+    ]
+  };
+  const distractedDecision = await evaluateWithLocalSemantic(distractedPayload);
+  assert.strictEqual(distractedDecision.status, 'distracted');
+  assert.strictEqual(distractedDecision.nudge_warranted, true);
+  assert(distractedDecision.reasoning.includes('[Shopping]'), 'Reasoning should mention [Shopping]');
+  assert(distractedDecision.nudge_message.includes('Shopping') || distractedDecision.nudge_message.includes('amazon.com'));
+  console.log('  ✅ Passed!');
+
+  // Test 4: Video Intent Alignment (YouTube video allowed for educational tutorial)
+  console.log('Test 4: YouTube video allowed when goal is watching tutorial');
+  const videoPayload = {
+    intention: 'Watch React and Redux tutorial',
+    remainingMinutes: 15,
+    targetDurationMinutes: 30,
+    timelineChunks: [
+      { domain: 'youtube.com', appName: null, title: 'React 19 Full Course - YouTube', durationSeconds: 900 }
+    ]
+  };
+  const videoDecision = await evaluateWithLocalSemantic(videoPayload);
+  assert.strictEqual(videoDecision.status, 'focused');
+  assert.strictEqual(videoDecision.nudge_warranted, false);
+  console.log('  ✅ Passed!');
+
+  // Test 5: Video Distraction (Entertainment video flagged during thesis writing)
+  console.log('Test 5: YouTube entertainment video flagged during thesis writing');
+  const entertainmentPayload = {
+    intention: 'Write economics research thesis',
+    remainingMinutes: 15,
+    targetDurationMinutes: 30,
+    timelineChunks: [
+      { domain: 'youtube.com', appName: null, title: 'GTA 6 Gameplay Trailer & Reaction - YouTube', durationSeconds: 400 }
+    ]
+  };
+  const entertainmentDecision = await evaluateWithLocalSemantic(entertainmentPayload);
+  assert.strictEqual(entertainmentDecision.status, 'distracted');
+  assert.strictEqual(entertainmentDecision.nudge_warranted, true);
+  console.log('  ✅ Passed!');
+
+  // Test 6: Modern LanguageModel API detection
+  console.log('Test 6: Modern Chrome LanguageModel availability detection');
+  const availBefore = await getNanoModelAvailability();
+  assert.strictEqual(availBefore.available, false);
+
+  // Mock modern LanguageModel
+  globalThis.LanguageModel = {
+    availability: async () => 'readily',
+    create: async () => ({ prompt: async () => '{"status":"focused"}' })
+  };
+  const availAfter = await getNanoModelAvailability();
+  assert.strictEqual(availAfter.available, true);
+  assert.strictEqual(availAfter.apiVersion, 'LanguageModel-v2');
+  console.log('  ✅ Passed!');
+
+  console.log('\n🎉 ALL MILESTONE 27 TESTS PASSED SUCCESSFULLY!');
+}
+
+runTests().catch(err => {
+  console.error('❌ Test failed:', err);
+  process.exit(1);
+});
