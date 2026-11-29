@@ -10,7 +10,8 @@ import {
   getLastWorkTabId,
   setLastDistractingTabId,
   getLastDistractingTabId,
-  updateCurrentTabTitle
+  updateCurrentTabTitle,
+  rehydrateTrackerSession
 } from './tracker.js';
 import { 
   recordDomainUsage, 
@@ -104,9 +105,19 @@ chrome.idle.setDetectionInterval(60);
 // Initialize badge on startup
 updateToolbarBadge();
 
-// Ensure alarm exists if a session is currently active across worker restarts
+// Ensure state and alarms exist across worker restarts
 (async () => {
   try {
+    await rehydrateTrackerSession();
+
+    // Re-synchronize with live active tab if available
+    try {
+      const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+      if (activeTab && activeTab.url) {
+        await handleTab(activeTab);
+      }
+    } catch {}
+
     const active = await getActiveFocusSession();
     if (active && Date.now() < active.endTime) {
       const existingAlarm = await chrome.alarms.get(FOCUS_ALARM_NAME);
@@ -165,6 +176,23 @@ export async function evaluateHeartbeat(isManualTrigger = false) {
     return null;
   }
 
+  // Ensure tracker state is rehydrated if service worker just woke up
+  if (!getCurrentSession()) {
+    await rehydrateTrackerSession();
+  }
+
+  // Inspect live active tab
+  let activeTab = null;
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    activeTab = tab;
+  } catch (tabErr) {
+    console.debug('[NudgeThrough] Active tab query error:', tabErr);
+  }
+
+  const activeDomain = activeTab && activeTab.url ? extractDomain(activeTab.url) : null;
+  const activeTitle = activeTab && activeTab.title ? activeTab.title : '';
+
   // Flush in-flight time for current tab so latest seconds are accounted for
   const inFlight = flushCurrentSession();
   if (inFlight) {
@@ -172,10 +200,38 @@ export async function evaluateHeartbeat(isManualTrigger = false) {
     await logTimelineChunk(inFlight);
   }
 
-  const lookbackMs = EVALUATION_INTERVAL_MINUTES * 60 * 1000;
-  const timelineChunks = await getRecentTimelineChunks(lookbackMs);
+  const sessionElapsedMs = Math.max(0, now - session.startTime);
+  const lookbackMs = Math.max(5 * 60 * 1000, sessionElapsedMs);
+  let timelineChunks = await getRecentTimelineChunks(lookbackMs);
+
+  // Fallback: If active tab is on an external site, check live alignment
+  if (activeDomain && !activeDomain.startsWith('chrome://') && !activeDomain.startsWith('chrome-extension://')) {
+    let currentCategory = 'Other';
+    try {
+      currentCategory = (await getSiteCategory(activeDomain)) || lookupCuratedCategory(activeDomain) || 'Other';
+    } catch {
+      currentCategory = lookupCuratedCategory(activeDomain) || 'Other';
+    }
+
+    const alignment = isContentAlignedWithGoal(activeTitle, activeDomain, currentCategory, session.intention);
+    if (!alignment.aligned) {
+      setLastDistractingTabId(activeTab.id);
+      const activeElapsedSecs = Math.max(60, Math.round(sessionElapsedMs / 1000));
+      const existingDistraction = timelineChunks.find(c => c.domain === activeDomain);
+      if (!existingDistraction) {
+        timelineChunks.push({
+          domain: activeDomain,
+          title: activeTitle || activeDomain,
+          durationSeconds: activeElapsedSecs,
+          category: currentCategory,
+          timestamp: now
+        });
+      }
+    }
+  }
+
   const remainingMinutes = Math.max(0, Math.round((session.endTime - now) / 60000));
-  const elapsedMinutes = Math.round((now - session.startTime) / 60000);
+  const elapsedMinutes = Math.round(sessionElapsedMs / 60000);
 
   const payload = {
     sessionId: session.sessionId,
@@ -309,7 +365,7 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
               font-size: 13px;
               animation: slideDown 0.3s ease;
             ">
-              <span style="font-size: 22px;">⚡</span>
+              <span style="display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 6px; background: rgba(99, 102, 241, 0.2); color: #818cf8; font-weight: 700; font-size: 13px;">N</span>
               <div>
                 <div style="font-size: 10px; font-weight: 700; color: #a5b4fc; text-transform: uppercase; letter-spacing: 0.5px;">NudgeThrough • Focus Coach</div>
                 <div style="margin-top: 2px; font-weight: 600; font-size: 13px;">${nudgeMsg}</div>
@@ -325,7 +381,7 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
                 cursor: pointer;
                 white-space: nowrap;
                 box-shadow: 0 2px 8px rgba(99,102,241,0.4);
-              ">🚀 Back to Work & Close Tab</button>
+              ">Back to Work & Close Tab</button>
               <button id="nudgethrough-toast-dismiss" style="
                 background: none;
                 border: none;
@@ -520,9 +576,14 @@ chrome.tabs.onActivated.addListener(async (activeInfo) => {
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
   if (tab.active) {
     if (changeInfo.title) {
-      updateCurrentTabTitle(tabId, changeInfo.title);
-    }
-    if (changeInfo.url) {
+      const completed = updateCurrentTabTitle(tabId, changeInfo.title);
+      if (completed) {
+        await recordDomainUsage(completed.domain, completed.durationSeconds);
+        await logTimelineChunk(completed);
+        await updateToolbarBadge();
+      }
+      await handleTab(tab);
+    } else if (changeInfo.url) {
       await handleTab(tab);
     }
   }

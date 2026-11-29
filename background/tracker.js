@@ -14,6 +14,41 @@
 /** @type {ActiveSession | null} */
 let currentSession = null;
 
+const TRACKER_SESSION_STORAGE_KEY = 'active_tracker_session';
+
+/**
+ * Persists active session state to storage to survive Service Worker terminations.
+ */
+function persistTrackerSession() {
+  try {
+    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+      if (currentSession) {
+        chrome.storage.local.set({ [TRACKER_SESSION_STORAGE_KEY]: currentSession });
+      } else {
+        chrome.storage.local.remove(TRACKER_SESSION_STORAGE_KEY);
+      }
+    }
+  } catch (err) {
+    console.debug('[NudgeThrough] Error persisting tracker session:', err);
+  }
+}
+
+/**
+ * Rehydrates tracker session from storage when Service Worker wakes up.
+ */
+export async function rehydrateTrackerSession() {
+  try {
+    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+      const res = await chrome.storage.local.get(TRACKER_SESSION_STORAGE_KEY);
+      if (res && res[TRACKER_SESSION_STORAGE_KEY]) {
+        currentSession = res[TRACKER_SESSION_STORAGE_KEY];
+      }
+    }
+  } catch (err) {
+    console.debug('[NudgeThrough] Error rehydrating tracker session:', err);
+  }
+}
+
 /** @type {number | null} */
 let lastWorkTabId = null;
 
@@ -58,13 +93,38 @@ export function getLastDistractingTabId() {
 
 /**
  * Updates the title of the currently tracked tab (e.g. when YouTube loads a new video title dynamically).
+ * If the title changes from a previous specific title, flushes the prior stretch and starts a new one.
  * @param {number} tabId 
  * @param {string} title 
+ * @returns {{ domain: string, title: string, durationSeconds: number, start: number, end: number } | null}
  */
 export function updateCurrentTabTitle(tabId, title) {
-  if (currentSession && currentSession.tabId === tabId && title) {
-    currentSession.title = title;
+  if (!currentSession || currentSession.tabId !== tabId || !title) {
+    return null;
   }
+  const now = Date.now();
+  let completedSession = null;
+  const isGeneric = (t) => !t || t === 'YouTube' || t === 'Instagram' || t === 'Reddit' || t === 'X';
+
+  // If title changed meaningfully from an existing specific title to a new title:
+  if (currentSession.title && currentSession.title !== title && !isGeneric(currentSession.title)) {
+    const elapsedMs = now - currentSession.startTime;
+    const durationSeconds = Math.round(elapsedMs / 1000);
+    if (durationSeconds >= 1) {
+      completedSession = {
+        domain: currentSession.domain,
+        title: currentSession.title,
+        durationSeconds,
+        start: currentSession.startTime,
+        end: now
+      };
+    }
+    currentSession.startTime = now;
+  }
+
+  currentSession.title = title;
+  persistTrackerSession();
+  return completedSession;
 }
 
 /**
@@ -79,6 +139,34 @@ export function updateCurrentTabTitle(tabId, title) {
 export function transitionToDomain(newDomain, tabId = null, title = '') {
   const now = Date.now();
   let completedSession = null;
+
+  // Check if remaining on the same tab and domain
+  if (currentSession && currentSession.domain === newDomain && currentSession.tabId === tabId) {
+    const isGeneric = (t) => !t || t === 'YouTube' || t === 'Instagram' || t === 'Reddit' || t === 'X';
+    if (title && currentSession.title && currentSession.title !== title && !isGeneric(currentSession.title)) {
+      const elapsedMs = now - currentSession.startTime;
+      const durationSeconds = Math.round(elapsedMs / 1000);
+      if (durationSeconds >= 1) {
+        completedSession = {
+          domain: currentSession.domain,
+          title: currentSession.title,
+          durationSeconds,
+          start: currentSession.startTime,
+          end: now
+        };
+      }
+      currentSession.startTime = now;
+      currentSession.title = title;
+      persistTrackerSession();
+      return completedSession;
+    }
+
+    if (title) {
+      currentSession.title = title;
+      persistTrackerSession();
+    }
+    return null;
+  }
 
   // 1. If we were currently tracking a domain, finalize the session
   if (currentSession && currentSession.domain) {
@@ -109,9 +197,11 @@ export function transitionToDomain(newDomain, tabId = null, title = '') {
       tabId: tabId || null,
       title: title || ''
     };
+    persistTrackerSession();
     console.log(`[NudgeThrough] ▶️ Started tracking: ${newDomain}${title ? ` ("${title}")` : ''} (Tab ID: ${tabId})`);
   } else {
     currentSession = null;
+    persistTrackerSession();
     console.log(`[NudgeThrough] ⏸️ Tracking paused (No active tracked domain)`);
   }
 
@@ -151,6 +241,7 @@ export function flushCurrentSession() {
       end: now
     };
     currentSession.startTime = now;
+    persistTrackerSession();
     return flushed;
   }
 
@@ -163,6 +254,7 @@ export function flushCurrentSession() {
 export function resetCurrentSessionTimer() {
   if (currentSession) {
     currentSession.startTime = Date.now();
+    persistTrackerSession();
   }
 }
 
@@ -170,7 +262,10 @@ export function resetCurrentSessionTimer() {
  * Explicitly pause tracking (e.g. Chrome minimized, window blurred, or tab closed)
  */
 export function pauseTracking() {
-  return transitionToDomain(null, null);
+  const completed = transitionToDomain(null, null);
+  currentSession = null;
+  persistTrackerSession();
+  return completed;
 }
 
 /**

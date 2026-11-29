@@ -152,8 +152,8 @@ async function runTests() {
   assert(trainingKeywords.includes('training'), 'Should extract "training"');
   console.log('  ✅ Passed!');
 
-  // Test 8: Specific Video Title Relevance Check (The Cucumber Salad Bug Fix!)
-  console.log('Test 8: Issue #2 / Salad Video Bug Fix - Irrelevant YouTube video during editing goal');
+  // Test 8: Specific Video Title Relevance Check (The Cucumber Salad & Pasta Recipe Bug Fixes!)
+  console.log('Test 8: Issue #2 / Salad & Pasta Video Bug Fix - Irrelevant YouTube video during editing goal');
   const saladCheck = isContentAlignedWithGoal(
     'A salad for youth and beauty! Cucumber avocado salad in 2 minutes. - YouTube',
     'youtube.com',
@@ -161,6 +161,14 @@ async function runTests() {
     'WATCH VIDEO EDITING PRODUCT videos'
   );
   assert.strictEqual(saladCheck.aligned, false, 'Salad video MUST be marked unaligned');
+
+  const pastaCheck = isContentAlignedWithGoal(
+    'Healthy WHITE SAUCE Pasta Recipe | SECRET INGREDIENT HACK | Healthy White Sauce Pasta | Sanjyot Keer - YouTube',
+    'youtube.com',
+    'Video',
+    'learn video editing'
+  );
+  assert.strictEqual(pastaCheck.aligned, false, 'White sauce pasta video MUST be marked unaligned');
 
   // But genuine editing tutorial must be aligned
   const editingCheck = isContentAlignedWithGoal(
