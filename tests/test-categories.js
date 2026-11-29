@@ -34,7 +34,9 @@ const {
   removeUserCategoryOverride,
   getCachedSiteCategories,
   saveCachedSiteCategory,
-  getSiteCategory
+  getSiteCategory,
+  getNudgeDeliveryMode,
+  setNudgeDeliveryMode
 } = await import('../background/storage.js');
 
 const {
@@ -114,7 +116,25 @@ async function runTests() {
   assert.strictEqual(cachedMap['learn-rust.org'], 'Other');
   console.log('  ✅ Passed!');
 
-  console.log('\n🎉 ALL MILESTONE 26 TESTS PASSED SUCCESSFULLY!');
+  // Test 6: Milestone 32 Nudge Delivery Mode Storage Preference
+  console.log('Test 6: Milestone 32 Nudge Delivery Mode storage preference');
+  const defaultMode = await getNudgeDeliveryMode();
+  assert.strictEqual(defaultMode, 'in_page', 'Default delivery mode must be in_page (floating banner)');
+
+  await setNudgeDeliveryMode('desktop');
+  const desktopMode = await getNudgeDeliveryMode();
+  assert.strictEqual(desktopMode, 'desktop', 'Must persist desktop mode');
+
+  await setNudgeDeliveryMode('both');
+  const bothMode = await getNudgeDeliveryMode();
+  assert.strictEqual(bothMode, 'both', 'Must persist both mode');
+
+  await setNudgeDeliveryMode('invalid_mode');
+  const fallbackMode = await getNudgeDeliveryMode();
+  assert.strictEqual(fallbackMode, 'in_page', 'Invalid mode must safely fallback to in_page');
+  console.log('  ✅ Passed!');
+
+  console.log('\n🎉 ALL TESTS (INCLUDING MILESTONE 32 DELIVERY MODE) PASSED SUCCESSFULLY!');
 }
 
 runTests().catch(err => {

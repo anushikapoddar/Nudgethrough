@@ -30,7 +30,9 @@ import {
   getAIConfig,
   setAIConfig,
   clearAIConfig,
-  getSiteCategory
+  getSiteCategory,
+  getNudgeDeliveryMode,
+  setNudgeDeliveryMode
 } from './storage.js';
 import { testAIConnection, evaluateTimelineSession, resolveAlignedCategories, isContentAlignedWithGoal } from '../utils/ai-client.js';
 import { lookupCuratedCategory } from '../utils/categories.js';
@@ -306,7 +308,8 @@ export async function evaluateHeartbeat(isManualTrigger = false) {
 }
 
 /**
- * Delivers a rich, actionable native Chrome notification to guide the user back on track.
+ * Delivers a rich, actionable focus nudge based on user's chosen delivery preference (Milestone 32).
+ * Supports In-Page Floating Banner (default), Desktop OS Notification, or Both.
  * 
  * @param {Object} aiDecision - Output from evaluateTimelineSession
  * @param {boolean} isManualTrigger - True if invoked via console test (bypasses cooldown)
@@ -319,13 +322,171 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
 
   const now = Date.now();
   if (!isManualTrigger && (now - lastNudgeTime) < NUDGE_COOLDOWN_MS) {
-    console.log('[NudgeThrough] ⏳ Desktop notification suppressed by 2-minute cooldown.');
+    console.log('[NudgeThrough] ⏳ Nudge suppressed by 1-minute cooldown.');
     return false;
   }
 
   lastNudgeTime = now;
-  const notifId = `${NOTIF_ID_PREFIX}${now}`;
+  let deliveryMode = 'in_page';
+  try {
+    deliveryMode = await getNudgeDeliveryMode();
+  } catch {}
 
+  let inPageDelivered = false;
+
+  // 1. In-Page Floating Focus Banner (Default & Recommended)
+  if (deliveryMode === 'in_page' || deliveryMode === 'both') {
+    try {
+      const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+      if (activeTab && activeTab.id && activeTab.url && !activeTab.url.startsWith('chrome://') && !activeTab.url.startsWith('chrome-extension://')) {
+        await chrome.scripting.executeScript({
+          target: { tabId: activeTab.id },
+          func: (nudgeMsg) => {
+            const existing = document.getElementById('nudgethrough-floating-nudge');
+            if (existing) existing.remove();
+
+            const toast = document.createElement('div');
+            toast.id = 'nudgethrough-floating-nudge';
+            toast.innerHTML = `
+              <div style="
+                position: fixed;
+                top: 24px;
+                left: 50%;
+                transform: translateX(-50%);
+                z-index: 2147483647;
+                background: rgba(13, 17, 23, 0.96);
+                backdrop-filter: blur(16px);
+                border: 1px solid rgba(239, 68, 68, 0.45);
+                border-radius: 14px;
+                box-shadow: 0 16px 48px rgba(0,0,0,0.85), 0 0 24px rgba(239, 68, 68, 0.25);
+                padding: 14px 20px;
+                display: flex;
+                align-items: center;
+                gap: 16px;
+                color: #f0f6fc;
+                font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+                font-size: 13px;
+                max-width: 680px;
+                animation: nudgeSlideDown 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+              ">
+                <style>
+                  @keyframes nudgeSlideDown {
+                    from { transform: translate(-50%, -24px); opacity: 0; }
+                    to { transform: translate(-50%, 0); opacity: 1; }
+                  }
+                  @keyframes pulseDot {
+                    0%, 100% { opacity: 1; transform: scale(1); }
+                    50% { opacity: 0.5; transform: scale(0.85); }
+                  }
+                </style>
+                <div style="
+                  display: flex;
+                  flex-direction: column;
+                  gap: 4px;
+                  min-width: 280px;
+                ">
+                  <div style="display: flex; align-items: center; gap: 8px;">
+                    <span style="
+                      background: rgba(239, 68, 68, 0.15);
+                      border: 1px solid rgba(239, 68, 68, 0.35);
+                      color: #f87171;
+                      font-size: 10px;
+                      font-weight: 700;
+                      text-transform: uppercase;
+                      letter-spacing: 0.6px;
+                      padding: 2px 8px;
+                      border-radius: 9999px;
+                      display: inline-flex;
+                      align-items: center;
+                      gap: 5px;
+                    ">
+                      <span style="width: 6px; height: 6px; border-radius: 50%; background: #ef4444; box-shadow: 0 0 8px #ef4444; animation: pulseDot 2s infinite;"></span>
+                      Focus Drift Detected
+                    </span>
+                    <span style="font-size: 11px; color: #8b949e; font-weight: 500;">NudgeThrough</span>
+                  </div>
+                  <div style="font-size: 13px; font-weight: 600; color: #f0f6fc; line-height: 1.4;">${nudgeMsg}</div>
+                </div>
+
+                <div style="display: flex; align-items: center; gap: 8px; margin-left: auto;">
+                  <button id="nudgethrough-toast-refocus" style="
+                    background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
+                    border: none;
+                    border-radius: 8px;
+                    color: #ffffff;
+                    font-size: 12px;
+                    font-weight: 600;
+                    padding: 8px 16px;
+                    cursor: pointer;
+                    white-space: nowrap;
+                    box-shadow: 0 2px 10px rgba(99,102,241,0.45);
+                    transition: transform 0.15s ease;
+                  ">Back to Work &amp; Close Tab</button>
+                  <button id="nudgethrough-toast-break" style="
+                    background: rgba(255, 255, 255, 0.08);
+                    border: 1px solid rgba(255, 255, 255, 0.14);
+                    border-radius: 8px;
+                    color: #c9d1d9;
+                    font-size: 12px;
+                    font-weight: 500;
+                    padding: 8px 12px;
+                    cursor: pointer;
+                    white-space: nowrap;
+                    transition: background 0.15s ease;
+                  ">Take 5m Break</button>
+                  <button id="nudgethrough-toast-dismiss" style="
+                    background: none;
+                    border: none;
+                    color: #8b949e;
+                    font-size: 18px;
+                    cursor: pointer;
+                    padding: 0 6px;
+                    line-height: 1;
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                  ">&times;</button>
+                </div>
+              </div>
+            `;
+            document.body.appendChild(toast);
+
+            document.getElementById('nudgethrough-toast-refocus')?.addEventListener('click', () => {
+              chrome.runtime.sendMessage({ type: 'NUDGE_ACTION_BACK_TO_WORK' });
+              toast.remove();
+            });
+            document.getElementById('nudgethrough-toast-break')?.addEventListener('click', () => {
+              chrome.runtime.sendMessage({ type: 'NUDGE_ACTION_TAKE_BREAK' });
+              toast.remove();
+            });
+            document.getElementById('nudgethrough-toast-dismiss')?.addEventListener('click', () => {
+              toast.remove();
+            });
+
+            // Auto-dismiss after 40 seconds
+            setTimeout(() => {
+              if (document.getElementById('nudgethrough-floating-nudge')) {
+                toast.remove();
+              }
+            }, 40000);
+          },
+          args: [aiDecision.nudge_message || 'Ready to refocus on your goal?']
+        });
+        inPageDelivered = true;
+        console.log(`[NudgeThrough] 🎯 In-Page Focus Banner delivered onto Tab ID: ${activeTab.id}`);
+      }
+    } catch (injectErr) {
+      console.debug('[NudgeThrough] In-tab nudge injection notice:', injectErr.message);
+    }
+  }
+
+  // 2. Deliver Desktop Notification if mode is 'desktop', 'both', or as fallback if in-page injection failed
+  const needsDesktop = deliveryMode === 'desktop' || deliveryMode === 'both' || !inPageDelivered;
+  if (!needsDesktop) {
+    return inPageDelivered;
+  }
+
+  const notifId = `${NOTIF_ID_PREFIX}${now}`;
   const options = {
     type: 'basic',
     iconUrl: ICON_128_URL,
@@ -339,8 +500,7 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
     ]
   };
 
-  // 1. Deliver Native Desktop Notification with requireInteraction and fallback
-  const notifPromise = new Promise((resolve) => {
+  return new Promise((resolve) => {
     chrome.notifications.create(notifId, options, (createdId) => {
       if (chrome.runtime.lastError) {
         console.warn('[NudgeThrough] Notification 128px icon failed, retrying with 48px:', chrome.runtime.lastError.message);
@@ -359,85 +519,6 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
       }
     });
   });
-
-  // 2. Also inject an unmissable In-Tab Floating Nudge Toast directly on the distracting web page!
-  try {
-    const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-    if (activeTab && activeTab.id && activeTab.url && !activeTab.url.startsWith('chrome://') && !activeTab.url.startsWith('chrome-extension://')) {
-      await chrome.scripting.executeScript({
-        target: { tabId: activeTab.id },
-        func: (nudgeMsg) => {
-          const existing = document.getElementById('nudgethrough-floating-nudge');
-          if (existing) existing.remove();
-
-          const toast = document.createElement('div');
-          toast.id = 'nudgethrough-floating-nudge';
-          toast.innerHTML = `
-            <div style="
-              position: fixed;
-              top: 24px;
-              left: 50%;
-              transform: translateX(-50%);
-              z-index: 2147483647;
-              background: #0d1117;
-              border: 1px solid #6366f1;
-              border-radius: 12px;
-              box-shadow: 0 10px 40px rgba(0,0,0,0.85), 0 0 24px rgba(99,102,241,0.5);
-              padding: 12px 18px;
-              display: flex;
-              align-items: center;
-              gap: 14px;
-              color: #f0f6fc;
-              font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-              font-size: 13px;
-              animation: slideDown 0.3s ease;
-            ">
-              <span style="display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 6px; background: rgba(99, 102, 241, 0.2); color: #818cf8; font-weight: 700; font-size: 13px;">N</span>
-              <div>
-                <div style="font-size: 10px; font-weight: 700; color: #a5b4fc; text-transform: uppercase; letter-spacing: 0.5px;">NudgeThrough • Focus Coach</div>
-                <div style="margin-top: 2px; font-weight: 600; font-size: 13px;">${nudgeMsg}</div>
-              </div>
-              <button id="nudgethrough-toast-refocus" style="
-                background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
-                border: none;
-                border-radius: 6px;
-                color: #ffffff;
-                font-size: 12px;
-                font-weight: 600;
-                padding: 6px 14px;
-                cursor: pointer;
-                white-space: nowrap;
-                box-shadow: 0 2px 8px rgba(99,102,241,0.4);
-              ">Back to Work & Close Tab</button>
-              <button id="nudgethrough-toast-dismiss" style="
-                background: none;
-                border: none;
-                color: #8b949e;
-                font-size: 20px;
-                cursor: pointer;
-                padding: 0 4px;
-                line-height: 1;
-              ">&times;</button>
-            </div>
-          `;
-          document.body.appendChild(toast);
-
-          document.getElementById('nudgethrough-toast-refocus')?.addEventListener('click', () => {
-            chrome.runtime.sendMessage({ type: 'NUDGE_ACTION_BACK_TO_WORK' });
-            toast.remove();
-          });
-          document.getElementById('nudgethrough-toast-dismiss')?.addEventListener('click', () => {
-            toast.remove();
-          });
-        },
-        args: [aiDecision.nudge_message || 'Ready to refocus on your goal?']
-      }).catch(err => console.debug('[NudgeThrough] Script injection notice:', err.message));
-    }
-  } catch (injectErr) {
-    console.debug('[NudgeThrough] In-tab nudge injection error:', injectErr);
-  }
-
-  return notifPromise;
 }
 
 /**
@@ -773,6 +854,51 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         sendResponse({ success: true });
       } catch (err) {
         console.error('[NudgeThrough] Error executing in-tab back to work:', err);
+        sendResponse({ success: false, error: err.message });
+      }
+    })();
+    return true;
+  }
+
+  if (message.type === 'NUDGE_ACTION_TAKE_BREAK') {
+    (async () => {
+      try {
+        const session = await getActiveFocusSession();
+        if (session) {
+          const extendMs = 5 * 60 * 1000;
+          session.endTime += extendMs;
+          session.targetDurationMinutes += 5;
+          await chrome.storage.local.set({ active_focus_session: session });
+          await chrome.alarms.create(SESSION_END_ALARM_NAME, { when: session.endTime });
+          console.log(`[NudgeThrough] ⏱️ Focus session extended by +5m for break (via toast)`);
+        }
+        sendResponse({ success: true });
+      } catch (err) {
+        console.error('[NudgeThrough] Error extending session for break:', err);
+        sendResponse({ success: false, error: err.message });
+      }
+    })();
+    return true;
+  }
+
+  if (message.type === 'GET_NUDGE_DELIVERY_MODE') {
+    (async () => {
+      try {
+        const mode = await getNudgeDeliveryMode();
+        sendResponse({ success: true, mode });
+      } catch (err) {
+        sendResponse({ success: false, error: err.message });
+      }
+    })();
+    return true;
+  }
+
+  if (message.type === 'SET_NUDGE_DELIVERY_MODE') {
+    (async () => {
+      try {
+        await setNudgeDeliveryMode(message.mode);
+        sendResponse({ success: true });
+      } catch (err) {
         sendResponse({ success: false, error: err.message });
       }
     })();

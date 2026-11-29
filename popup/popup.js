@@ -75,6 +75,7 @@ async function initSettingsUI() {
   const drawerEl = document.getElementById('settings-drawer');
   const closeBtn = document.getElementById('close-settings-btn');
   const providerSelect = document.getElementById('ai-provider-select');
+  const deliverySelect = document.getElementById('nudge-delivery-select');
   const keyInput = document.getElementById('ai-key-input');
   const toggleEyeBtn = document.getElementById('toggle-eye-btn');
   const testKeyBtn = document.getElementById('test-key-btn');
@@ -139,6 +140,14 @@ async function initSettingsUI() {
     } else {
       applyProviderVisibility('local');
     }
+
+    // Load saved nudge delivery mode (Milestone 32)
+    try {
+      const delivRes = await chrome.runtime.sendMessage({ type: 'GET_NUDGE_DELIVERY_MODE' });
+      if (delivRes && delivRes.mode && deliverySelect) {
+        deliverySelect.value = delivRes.mode;
+      }
+    } catch {}
   } catch (error) {
     console.debug('[NudgeThrough] Loading initial AI config:', error);
     applyProviderVisibility('local');
@@ -217,6 +226,13 @@ async function initSettingsUI() {
       const apiKey = keyInput ? keyInput.value.trim() : '';
 
       try {
+        if (deliverySelect) {
+          await chrome.runtime.sendMessage({
+            type: 'SET_NUDGE_DELIVERY_MODE',
+            mode: deliverySelect.value
+          });
+        }
+
         await chrome.runtime.sendMessage({
           type: 'SAVE_AI_CONFIG',
           config: {

@@ -646,6 +646,40 @@ export async function getSiteCategory(domainOrApp) {
   return null;
 }
 
+export const NUDGE_DELIVERY_MODE_KEY = 'settings_nudge_delivery_mode';
+export const DEFAULT_NUDGE_DELIVERY_MODE = 'in_page'; // 'in_page' | 'desktop' | 'both'
+
+/**
+ * Retrieves user's chosen nudge delivery mode. Defaults to in_page.
+ * @returns {Promise<'in_page' | 'desktop' | 'both'>}
+ */
+export async function getNudgeDeliveryMode() {
+  try {
+    const result = await chrome.storage.local.get(NUDGE_DELIVERY_MODE_KEY);
+    return result[NUDGE_DELIVERY_MODE_KEY] || DEFAULT_NUDGE_DELIVERY_MODE;
+  } catch (error) {
+    console.error('[NudgeThrough] Error loading nudge delivery mode:', error);
+    return DEFAULT_NUDGE_DELIVERY_MODE;
+  }
+}
+
+/**
+ * Persists user's chosen nudge delivery mode.
+ * @param {'in_page' | 'desktop' | 'both'} mode 
+ * @returns {Promise<boolean>}
+ */
+export async function setNudgeDeliveryMode(mode) {
+  try {
+    const validModes = ['in_page', 'desktop', 'both'];
+    const chosen = validModes.includes(mode) ? mode : DEFAULT_NUDGE_DELIVERY_MODE;
+    await chrome.storage.local.set({ [NUDGE_DELIVERY_MODE_KEY]: chosen });
+    return true;
+  } catch (error) {
+    console.error('[NudgeThrough] Error saving nudge delivery mode:', error);
+    return false;
+  }
+}
+
 /**
  * Helper to format seconds into readable text for logs
  * @param {number} totalSeconds 
