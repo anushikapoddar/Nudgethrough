@@ -42,6 +42,9 @@ const NUDGE_COOLDOWN_MS = 60 * 1000; // 1-minute cooldown between desktop notifi
 let lastNudgeTime = 0;
 const NOTIF_ID_PREFIX = 'nudgethrough_nudge_';
 
+// Embedded base64 icon data URL to guarantee instant loading without filesystem/download failures
+const ICON_DATA_URL = 'data:image/png;base64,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';
+
 // Expose helpers to DevTools console for debugging
 globalThis.getRecentTimelineChunks = getRecentTimelineChunks;
 globalThis.clearTimeline = clearTimeline;
@@ -61,10 +64,11 @@ globalThis.clearLastDebrief = clearLastDebrief;
 globalThis.testNotification = () => {
   chrome.notifications.create('test_nudge_' + Date.now(), {
     type: 'basic',
-    iconUrl: 'icons/icon-128.png',
+    iconUrl: ICON_DATA_URL,
     title: 'NudgeThrough • Test Nudge',
     message: 'Can you see this notification on your Mac screen?',
     priority: 2,
+    requireInteraction: true,
     buttons: [
       { title: '🚀 Back to Work' },
       { title: '☕ Take 5m Break' }
@@ -225,7 +229,7 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
 
   const options = {
     type: 'basic',
-    iconUrl: 'icons/icon-128.png',
+    iconUrl: ICON_DATA_URL,
     title: 'NudgeThrough • Focus Coach',
     message: aiDecision.nudge_message || 'Ready to refocus on your goal?',
     priority: 2,
