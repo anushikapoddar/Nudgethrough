@@ -8,6 +8,8 @@ import {
   isCurrentTab,
   setLastWorkTabId,
   getLastWorkTabId,
+  setLastDistractingTabId,
+  getLastDistractingTabId,
   updateCurrentTabTitle
 } from './tracker.js';
 import { 
@@ -228,7 +230,7 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
     message: aiDecision.nudge_message || 'Ready to refocus on your goal?',
     priority: 2,
     buttons: [
-      { title: '🚀 Back to Work' },
+      { title: '🚀 Back to Work & Close Tab' },
       { title: '☕ Take 5m Break' }
     ]
   };
@@ -247,48 +249,76 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
 }
 
 /**
- * Handles clicks on Notification Action Buttons (Milestone 20)
+ * Closes the distracting tab and refocuses the user's primary work tab (Milestone 24)
+ * @param {string} notifId 
+ */
+async function executeBackToWorkAndCloseDistraction(notifId) {
+  console.log('[NudgeThrough] 🚀 Action triggered: Back to Work & Close Distraction');
+  await chrome.notifications.clear(notifId);
+
+  const DISTRACTION_SET = new Set(['youtube.com', 'instagram.com', 'x.com', 'twitter.com', 'tiktok.com', 'reddit.com', 'facebook.com', 'netflix.com']);
+  const distractingTabId = getLastDistractingTabId();
+  const workTabId = getLastWorkTabId();
+
+  // 1. Physically close the offending tab
+  try {
+    if (distractingTabId && distractingTabId !== workTabId) {
+      await chrome.tabs.remove(distractingTabId);
+      console.log(`[NudgeThrough] 🛑 Closed distracting tab (Tab ID: ${distractingTabId})`);
+    } else {
+      const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+      if (activeTab && activeTab.id !== workTabId) {
+        const dom = extractDomain(activeTab.url || '');
+        if (DISTRACTION_SET.has(dom)) {
+          await chrome.tabs.remove(activeTab.id);
+          console.log(`[NudgeThrough] 🛑 Closed active distraction tab: ${dom} (Tab ID: ${activeTab.id})`);
+        }
+      }
+    }
+  } catch (err) {
+    console.debug('[NudgeThrough] Distracting tab close notice:', err.message);
+  }
+
+  // 2. Focus and switch back to the work tab
+  if (workTabId) {
+    try {
+      const tab = await chrome.tabs.get(workTabId);
+      if (tab) {
+        await chrome.tabs.update(workTabId, { active: true });
+        await chrome.windows.update(tab.windowId, { focused: true });
+        console.log(`[NudgeThrough] 🎯 Refocused back to work tab: ${tab.url}`);
+        return;
+      }
+    } catch {
+      console.debug('[NudgeThrough] Previous work tab was closed or invalid.');
+    }
+  }
+
+  // 3. Fallback: Focus first non-distraction tab in current window
+  try {
+    const tabs = await chrome.tabs.query({ currentWindow: true });
+    const nonDistraction = tabs.find(t => {
+      const d = extractDomain(t.url || '');
+      return d && !DISTRACTION_SET.has(d) && !d.startsWith('chrome://');
+    });
+    if (nonDistraction) {
+      await chrome.tabs.update(nonDistraction.id, { active: true });
+      console.log(`[NudgeThrough] 🎯 Switched back to open work tab: ${nonDistraction.url}`);
+    }
+  } catch (err) {
+    console.debug('[NudgeThrough] Tab refocus fallback error:', err);
+  }
+}
+
+/**
+ * Handles clicks on Notification Action Buttons (Milestones 20 & 24)
  */
 chrome.notifications.onButtonClicked.addListener(async (notifId, buttonIndex) => {
   if (!notifId.startsWith(NOTIF_ID_PREFIX)) return;
 
-  // Button 0: "🚀 Back to Work"
+  // Button 0: "🚀 Back to Work & Close Tab"
   if (buttonIndex === 0) {
-    console.log('[NudgeThrough] 🚀 Action clicked: Back to Work');
-    await chrome.notifications.clear(notifId);
-
-    const workTabId = getLastWorkTabId();
-    if (workTabId) {
-      try {
-        const tab = await chrome.tabs.get(workTabId);
-        if (tab) {
-          await chrome.tabs.update(workTabId, { active: true });
-          await chrome.windows.update(tab.windowId, { focused: true });
-          console.log(`[NudgeThrough] 🎯 Switched back to previous work tab: ${tab.url}`);
-          return;
-        }
-      } catch {
-        console.debug('[NudgeThrough] Previous work tab was closed or invalid.');
-      }
-    }
-
-    // Fallback: Focus first non-distraction tab in current window
-    try {
-      const tabs = await chrome.tabs.query({ currentWindow: true });
-      const nonDistraction = tabs.find(t => 
-        t.url && 
-        !t.url.includes('youtube.com') && 
-        !t.url.includes('instagram.com') && 
-        !t.url.includes('x.com') &&
-        !t.url.includes('reddit.com')
-      );
-      if (nonDistraction) {
-        await chrome.tabs.update(nonDistraction.id, { active: true });
-        console.log(`[NudgeThrough] 🎯 Switched back to open tab: ${nonDistraction.url}`);
-      }
-    } catch (err) {
-      console.debug('[NudgeThrough] Tab refocus fallback error:', err);
-    }
+    await executeBackToWorkAndCloseDistraction(notifId);
   }
 
   // Button 1: "☕ Take 5m Break"
@@ -309,6 +339,15 @@ chrome.notifications.onButtonClicked.addListener(async (notifId, buttonIndex) =>
     } catch (err) {
       console.error('[NudgeThrough] Failed to extend session for break:', err);
     }
+  }
+});
+
+/**
+ * Handles click on the notification body itself (Milestone 24)
+ */
+chrome.notifications.onClicked.addListener(async (notifId) => {
+  if (notifId.startsWith(NOTIF_ID_PREFIX)) {
+    await executeBackToWorkAndCloseDistraction(notifId);
   }
 });
 
@@ -675,10 +714,14 @@ async function handleTab(tab) {
   const domain = tab && tab.url ? extractDomain(tab.url) : null;
   const tabId = tab ? tab.id : null;
 
-  // Track the most recent productive/work tab for one-click refocus nudges
+  // Track work tab vs distracting tab (Milestone 24)
   const DISTRACTION_SET = new Set(['youtube.com', 'instagram.com', 'x.com', 'twitter.com', 'tiktok.com', 'reddit.com', 'facebook.com', 'netflix.com']);
-  if (domain && !domain.startsWith('chrome://') && !domain.startsWith('chrome-extension://') && !DISTRACTION_SET.has(domain)) {
-    setLastWorkTabId(tabId);
+  if (domain && !domain.startsWith('chrome://') && !domain.startsWith('chrome-extension://')) {
+    if (DISTRACTION_SET.has(domain)) {
+      setLastDistractingTabId(tabId);
+    } else {
+      setLastWorkTabId(tabId);
+    }
   }
 
   const title = tab && tab.title ? tab.title : '';

@@ -17,6 +17,9 @@ let currentSession = null;
 /** @type {number | null} */
 let lastWorkTabId = null;
 
+/** @type {number | null} */
+let lastDistractingTabId = null;
+
 /**
  * Stores the tab ID of the most recent productive/work tab.
  * @param {number | null} tabId 
@@ -33,6 +36,24 @@ export function setLastWorkTabId(tabId) {
  */
 export function getLastWorkTabId() {
   return lastWorkTabId;
+}
+
+/**
+ * Stores the tab ID of the current distracting tab.
+ * @param {number | null} tabId 
+ */
+export function setLastDistractingTabId(tabId) {
+  if (typeof tabId === 'number') {
+    lastDistractingTabId = tabId;
+  }
+}
+
+/**
+ * Retrieves the tab ID of the current distracting tab.
+ * @returns {number | null}
+ */
+export function getLastDistractingTabId() {
+  return lastDistractingTabId;
 }
 
 /**
