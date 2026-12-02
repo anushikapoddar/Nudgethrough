@@ -110,7 +110,7 @@ export function sanitizeCloudPayload(payload, shareTitles = false) {
  * Builds the structured prompt for LLM evaluation.
  */
 function buildEvaluationPrompt(payload) {
-  return `You are NudgeThrough, an empathetic AI Focus Coach.
+  return `You are NudgeThrough, a context-aware, empathetic AI Focus Coach.
 Evaluate whether the user's browsing activity over their active focus session aligns with their stated goal.
 
 User Goal: "${payload.intention}"
@@ -119,19 +119,22 @@ Recent Timeline Chunks (with page/video titles):
 ${JSON.stringify(payload.timelineChunks, null, 2)}
 
 Instructions:
-1. Examine BOTH the domain and the specific page/video title for each chunk.
+1. Understand the user's deeper intent across domains and titles:
+   - Unfamiliar SaaS tools, AI agents/assistants, startup websites, job portals, and login/OAuth screens ("Sign in to...") are ON-TASK when exploring tools, researching, or applying/reaching out. Do NOT treat an unfamiliar domain as a distraction without leisure/shopping/gaming evidence.
+   - Professional networks (e.g. LinkedIn) and relevant X/social threads are ON-TASK if the goal involves job hunting, reaching founders, networking, or outreach.
 2. CRITICAL VIDEO RELEVANCE RULE:
-   - Do NOT mark YouTube videos as aligned merely because the user's goal contains words like "video", "watch", or "youtube".
-   - The SPECIFIC video title must directly match the specific subject topic of the goal.
-   - For example: if the goal is "Watch video editing tutorials", watching cooking/food recipes, gaming, or general science videos is an unrelated DISTRACTION.
-3. If the user spent over 60 seconds on an unrelated video or distraction, set nudge_warranted to true.
+   - Do NOT mark YouTube videos as aligned merely because the goal mentions "video" or "watch". The video title must relate to the actual subject topic.
+3. Severity Tiers:
+   - "hard": Pure distractions with zero goal overlap (Instagram/TikTok doomscrolling, unrelated cooking/gaming YouTube, shopping, memes) -> nudge_warranted: true after ~15-60s.
+   - "gentle": Knowledge tangents that feel adjacent (reading Wikipedia, Medium, Hacker News, essays) when the goal is execution/outreach -> only nudge gently after sustained 2+ minutes off-target, or stay silent for quick lookups.
 4. Output STRICT JSON only matching this schema:
 {
-  "status": "focused" | "distracted" | "neutral",
+  "status": "focused" | "drifting" | "distracted",
+  "severity": "hard" | "gentle",
   "alignment_score": number (0 to 100),
   "nudge_warranted": boolean,
-  "reasoning": "Brief explanation noting the specific page/video title if distracted",
-  "nudge_message": "Warm, encouraging 1-sentence coach nudge (creative, punchy, max 80 chars, e.g. 'Save the recipe for dinner! Let\\'s get back to video editing.'). Do not include robotic category tags like [Video] or raw URLs."
+  "reasoning": "Brief explanation noting what aligns or what drifted",
+  "nudge_message": "Warm, natural 1-sentence nudge (max 80 chars, no robotic [Tags] or raw URLs). Calm reflective tone for gentle drift; direct encouraging tone for hard distraction."
 }`;
 }
 
@@ -209,8 +212,35 @@ async function evaluateWithChromeNano(payload) {
   return jsonMatch ? JSON.parse(jsonMatch[0]) : null;
 }
 
+const CAREER_OUTREACH_KEYWORDS = [
+  'job', 'jobs', 'career', 'careers', 'founder', 'founders', 'reach', 'outreach',
+  'network', 'networking', 'hire', 'hiring', 'apply', 'applying', 'resume', 'cv',
+  'recruit', 'recruiting', 'investor', 'vc', 'yc'
+];
+
+const REFERENCE_INTENT_KEYWORDS = [
+  'write', 'writing', 'thesis', 'research', 'study', 'studying', 'learn', 'learning',
+  'read', 'reading', 'explore', 'exploring', 'understand', 'docs', 'documentation',
+  'paper', 'essay', 'article', 'review', 'plan', 'debug', 'code', 'coding', 'build',
+  'programming', 'algorithm', 'algorithms', 'architecture', 'design', 'assistant', 'assistants', 'agent', 'agents'
+];
+
+const EXPLICIT_SOCIAL_KEYWORDS = [
+  'social', 'marketing', 'post', 'tweet', 'x', 'twitter', 'reddit',
+  'linkedin', 'community', 'campaign', 'outreach', 'branding', 'audience', 'growth'
+];
+
+function matchesAnyKeyword(words, list) {
+  return words.some(w => list.includes(w));
+}
+
+export function hasCareerOutreachIntent(intention = '') {
+  const words = (intention || '').toLowerCase().split(/[\s,._-]+/).filter(Boolean);
+  return matchesAnyKeyword(words, CAREER_OUTREACH_KEYWORDS);
+}
+
 /**
- * Resolves which categories are considered aligned (productive) for a given user goal (Milestone 27).
+ * Resolves which categories are considered aligned (productive) for a given user goal (Milestone 27 & 34).
  * Maps intent keywords and context to allowed taxonomy categories.
  * 
  * @param {string} intention - User's stated focus intention
@@ -220,57 +250,59 @@ export function resolveAlignedCategories(intention = '') {
   const text = (intention || '').toLowerCase();
   const words = text.split(/[\s,._-]+/).filter(Boolean);
 
-  // Core work & productivity categories are aligned by default in any focus block
-  const aligned = new Set(['Docs', 'Coding', 'Reference', 'Productivity']);
+  // Core execution & productivity categories are aligned by default in any focus block
+  const aligned = new Set(['Docs', 'Coding', 'Productivity']);
+
+  // Reference (Wikipedia, Medium, documentation) aligns when researching, writing, learning, or building
+  if (matchesAnyKeyword(words, REFERENCE_INTENT_KEYWORDS)) {
+    aligned.add('Reference');
+  }
 
   // Communication & Email
-  const allowsComms = words.some(w => [
+  const allowsComms = matchesAnyKeyword(words, [
     'email', 'inbox', 'mail', 'slack', 'message', 'meeting', 'client',
-    'team', 'chat', 'sync', 'call', 'reply', 'respond', 'communication'
-  ].includes(w));
+    'team', 'chat', 'sync', 'call', 'reply', 'respond', 'communication',
+    'reach', 'outreach', 'founders', 'founder'
+  ]);
   if (allowsComms) {
     aligned.add('Email');
     aligned.add('Communication');
   }
 
   // Video
-  const allowsVideo = words.some(w => [
+  const allowsVideo = matchesAnyKeyword(words, [
     'video', 'youtube', 'tutorial', 'watch', 'lecture', 'course',
     'learn', 'class', 'study', 'stream', 'explanation', 'guide'
-  ].includes(w));
+  ]);
   if (allowsVideo) {
     aligned.add('Video');
   }
 
   // Social
-  const allowsSocial = words.some(w => [
-    'social', 'marketing', 'post', 'tweet', 'x', 'twitter', 'reddit',
-    'linkedin', 'community', 'campaign', 'outreach', 'branding', 'audience', 'growth'
-  ].includes(w));
-  if (allowsSocial) {
+  if (matchesAnyKeyword(words, EXPLICIT_SOCIAL_KEYWORDS)) {
     aligned.add('Social');
   }
 
   // Shopping
-  const allowsShopping = words.some(w => [
+  const allowsShopping = matchesAnyKeyword(words, [
     'shop', 'shopping', 'buy', 'order', 'purchase', 'gift', 'amazon', 'store', 'cart', 'supplies'
-  ].includes(w));
+  ]);
   if (allowsShopping) {
     aligned.add('Shopping');
   }
 
   // Entertainment / Music
-  const allowsEntertainment = words.some(w => [
+  const allowsEntertainment = matchesAnyKeyword(words, [
     'music', 'podcast', 'lofi', 'listen', 'audio', 'relax', 'sound'
-  ].includes(w));
+  ]);
   if (allowsEntertainment) {
     aligned.add('Entertainment');
   }
 
   // News
-  const allowsNews = words.some(w => [
+  const allowsNews = matchesAnyKeyword(words, [
     'news', 'article', 'journal', 'paper', 'current', 'events', 'reading'
-  ].includes(w));
+  ]);
   if (allowsNews) {
     aligned.add('News');
   }
@@ -287,7 +319,8 @@ const GOAL_STOP_WORDS = new Set([
   'watch', 'watching', 'video', 'videos', 'youtube', 'view', 'stream',
   'study', 'studying', 'learn', 'learning', 'read', 'reading', 'check',
   'work', 'working', 'do', 'doing', 'finish', 'complete', 'look', 'find',
-  'my', 'me', 'i', 'is', 'it', 'some', 'any', 'how'
+  'goal', 'session', 'explore', 'exploring', 'reach', 'reaching', 'using', 'use',
+  'want', 'need', 'trying', 'focus', 'my', 'me', 'i', 'is', 'it', 'some', 'any', 'how'
 ]);
 
 /**
@@ -373,28 +406,68 @@ export function cleanContentTitle(rawTitle = '', domain = '') {
 }
 
 /**
- * Generates an empathetic, creative, context-aware coaching nudge (Milestone 31).
- * Eliminates robotic brackets like "[Video]" and mechanical phrasing.
+ * Strips leading conversational prefixes and clamps long multi-clause goals so banner copy reads naturally.
+ * @param {string} rawGoal 
+ * @returns {string}
+ */
+export function cleanGoalForCopy(rawGoal = '') {
+  let goalClean = (rawGoal || '').trim();
+  // Strip repeated conversational framing prefixes
+  goalClean = goalClean
+    .replace(/^(?:the\s+goal\s+is\s+to|my\s+goal\s+is\s+to|my\s+goal\s+is|goal\s+is\s+to|goal\s*:|i\s+want\s+to|i\s+need\s+to|i['’]?m\s+trying\s+to|trying\s+to|focus\s+on|learn|to)\s+/i, '')
+    .trim();
+
+  if (goalClean.length > 44) {
+    const commaIdx = goalClean.indexOf(',');
+    if (commaIdx >= 12 && commaIdx <= 44) {
+      goalClean = goalClean.slice(0, commaIdx).trim();
+    } else {
+      const slice = goalClean.slice(0, 42);
+      const lastSpace = slice.lastIndexOf(' ');
+      goalClean = (lastSpace > 18 ? slice.slice(0, lastSpace) : slice).trim() + '...';
+    }
+  }
+
+  return goalClean || rawGoal.trim() || 'your goal';
+}
+
+/**
+ * Generates an empathetic, creative, context-aware coaching nudge (Milestone 31 & 34).
+ * Supports both urgent 'hard' distractions and calm 'gentle' tangent drift check-ins.
  * 
  * @param {Object} options
  * @param {string} options.goal - User's focus intention
  * @param {string} options.cleanTitle - Sanitized page/video title
  * @param {string} options.domain - Visited domain (e.g. youtube.com)
  * @param {string} options.category - Category ('Video', 'Social', etc.)
+ * @param {'hard' | 'gentle'} [options.severity='hard'] - Severity tier
  * @param {number} [options.remainingMinutes=0]
  * @returns {string} Punchy, motivating nudge copy
  */
-export function generateEmpatheticNudgeMessage({ goal = '', cleanTitle = '', domain = '', category = '', remainingMinutes = 0 }) {
-  const goalClean = goal.replace(/^(to|i want to|i need to|learn)\s+/i, '').trim();
-  const goalDisplay = goalClean || goal || 'your goal';
-  const titleDisplay = cleanTitle ? `"${cleanTitle}"` : domain;
+export function generateEmpatheticNudgeMessage({
+  goal = '',
+  cleanTitle = '',
+  domain = '',
+  category = '',
+  severity = 'hard',
+  remainingMinutes = 0
+}) {
+  const goalDisplay = cleanGoalForCopy(goal);
   const titleLower = (cleanTitle || '').toLowerCase();
+
+  // Gentle check-in tier: adjacent knowledge reading / slow tangent drift
+  if (severity === 'gentle') {
+    const topicHint = cleanTitle && cleanTitle !== 'YouTube' ? `"${cleanTitle}"` : (domain || 'that');
+    if (category === 'Reference' || category === 'News') {
+      return `Interesting read on ${topicHint} — just checking if it moves "${goalDisplay}" forward.`;
+    }
+    return `Good tangent on ${topicHint}, though let's steer back to "${goalDisplay}" for now.`;
+  }
 
   // 1. Food / Cooking Detours
   const foodWords = ['recipe', 'cooking', 'pasta', 'salad', 'food', 'snack', 'bake', 'chef', 'kitchen', 'cook', 'meal', 'dessert', 'curry', 'sauce'];
-  const isFood = foodWords.some(w => titleLower.includes(w));
-  if (isFood) {
-    return `Save the recipe for dinner! Let's get back into ${goalDisplay}.`;
+  if (foodWords.some(w => titleLower.includes(w))) {
+    return `Save the recipe for dinner! Let's get back to "${goalDisplay}".`;
   }
 
   // 2. Shopping Detours
@@ -403,18 +476,18 @@ export function generateEmpatheticNudgeMessage({ goal = '', cleanTitle = '', dom
   }
 
   // 3. Social Media & Infinite Feeds
-  const isSocial = ['instagram.com', 'x.com', 'twitter.com', 'tiktok.com', 'reddit.com', 'facebook.com'].includes(domain);
+  const isSocial = ['instagram.com', 'x.com', 'twitter.com', 'tiktok.com', 'reddit.com', 'facebook.com', 'linkedin.com'].includes(domain);
   if (isSocial) {
-    return `Easy to get lost scrolling! Ready to jump back into ${goalDisplay}?`;
+    return `Easy to get lost scrolling! Ready to jump back to "${goalDisplay}"?`;
   }
 
-  // 3. Entertainment, Gaming, Shows, Detours
+  // 4. Entertainment, Gaming, Shows, Detours
   if (category === 'Entertainment' || category === 'Video' || domain === 'youtube.com' || domain === 'netflix.com') {
-    return `Caught you on a detour! Ready to dive back into ${goalDisplay}?`;
+    return `Caught you on a detour! Ready to dive back into "${goalDisplay}"?`;
   }
 
-  // 4. General Detours
-  return `Quick check-in: ready to refocus on ${goalDisplay}?`;
+  // 5. General Detours
+  return `Quick check-in: ready to refocus on "${goalDisplay}"?`;
 }
 
 /**
@@ -436,154 +509,232 @@ export function stemsMatch(wordA = '', wordB = '') {
   return false;
 }
 
+const HARD_DISTRACTION_CLUES = [
+  'trailer', 'gameplay', 'gaming', 'playthrough', 'walkthrough',
+  'reaction', 'prank', 'shorts', 'funny', 'music video', 'vlog',
+  'recipe', 'cooking', 'mukbang', 'salad', 'food', 'snack', 'asmr',
+  'minecraft', 'gta', 'roblox', 'fortnite', 'podcast', 'highlights'
+];
+
+const OTHER_SITE_DISTRACTION_CLUES = [
+  'arcade', 'casino', 'poker', 'betting', 'slot', 'anime', 'manga',
+  'webtoon', 'meme', 'gossip', 'celebrity', 'dating', 'tinder', 'bumble',
+  'shopping', 'checkout', 'cart', 'add to bag', 'buy now', 'coupon'
+];
+
 /**
- * Determines whether a specific page or video title matches the user's specific focus goal (Milestone 29).
- * Resolves the issue where watching random YouTube videos (e.g. food/salad, gaming) slipped through.
+ * Detects whether the current page represents an auth/login/SSO transition rather than leisurely browsing.
+ */
+function isLoginOrAuthFlow(titleClean = '', url = '') {
+  const titleMatch = /^(sign in|log in|login|sign up|authenticate|verify|passkey)\b|\b(sign in to|log in to)\b/i.test(titleClean);
+  const urlLower = (url || '').toLowerCase();
+  const pathMatch = /\/(login|signin|sign-in|auth|oauth|sso|verify)\b/.test(urlLower);
+  return titleMatch || pathMatch;
+}
+
+/**
+ * Checks whether any extracted goal keyword matches words in the page title or domain.
+ */
+function matchesGoalTopics(titleClean = '', domain = '', subjectKeywords = []) {
+  if (!subjectKeywords.length) return false;
+  const combined = `${titleClean} ${domain}`.toLowerCase();
+  const tokens = combined.split(/[^a-z0-9]+/).filter(w => w.length >= 3);
+  return subjectKeywords.some(keyword => {
+    if (combined.includes(keyword)) return true;
+    return tokens.some(tw => stemsMatch(tw, keyword));
+  });
+}
+
+/**
+ * Resolves effective category via user override -> curated dict -> storage cache -> 'Other'.
+ */
+async function resolveEffectiveCategory(domain, appName = null) {
+  try {
+    return (await getSiteCategory(appName || domain)) || lookupCuratedCategory(domain) || 'Other';
+  } catch {
+    return lookupCuratedCategory(domain) || 'Other';
+  }
+}
+
+/**
+ * Evaluates a YouTube/video page against the user's goal keywords and entertainment traps.
+ */
+function evaluateVideoAlignment(titleClean, subjectKeywords) {
+  const goalMentionsLeisure = subjectKeywords.some(k =>
+    ['food', 'cooking', 'recipe', 'cook', 'bake', 'salad', 'kitchen', 'meal', 'game', 'gaming', 'music'].includes(k)
+  );
+  if (!goalMentionsLeisure && HARD_DISTRACTION_CLUES.some(clue => titleClean.includes(clue))) {
+    return { aligned: false, driftType: 'hard', reason: `Entertainment or leisure video detected ("${titleClean}")` };
+  }
+
+  if (subjectKeywords.length > 0) {
+    if (matchesGoalTopics(titleClean, '', subjectKeywords)) {
+      return { aligned: true, driftType: null, reason: `Video matches goal topic: "${subjectKeywords.join(', ')}"` };
+    }
+    if (!titleClean || titleClean === 'youtube') {
+      return { aligned: false, driftType: 'hard', reason: 'Browsing YouTube feed without specific video' };
+    }
+    return {
+      aligned: false,
+      driftType: 'hard',
+      reason: `Video "${titleClean}" does not match goal subject ("${subjectKeywords.join(', ')}")`
+    };
+  }
+
+  const educationalWords = ['tutorial', 'course', 'how to', 'explained', 'lecture', 'guide', 'programming', 'code', 'lesson'];
+  if (educationalWords.some(w => titleClean.includes(w))) {
+    return { aligned: true, driftType: null, reason: 'Educational video detected' };
+  }
+
+  return { aligned: false, driftType: 'hard', reason: `Non-educational video on generic goal ("${titleClean}")` };
+}
+
+/**
+ * Determines whether a specific page/video matches the user's goal and classifies any drift severity (Milestone 29 & 34).
  * 
  * @param {string} title - Page or video title
  * @param {string} domain - Visited domain
- * @param {string} category - Category name ('Video', 'Social', etc.)
+ * @param {string} category - Category name ('Video', 'Social', 'Reference', 'Other', etc.)
  * @param {string} intention - User's stated focus intention
- * @returns {{ aligned: boolean, reason: string }}
+ * @param {string} [url=''] - Optional full page URL for login/path disambiguation
+ * @returns {{ aligned: boolean, driftType: 'hard' | 'gentle' | null, reason: string }}
  */
-export function isContentAlignedWithGoal(title = '', domain = '', category = '', intention = '') {
+export function isContentAlignedWithGoal(title = '', domain = '', category = '', intention = '', url = '') {
+  const domLower = (domain || '').toLowerCase();
   const titleClean = (title || '').toLowerCase().replace(/\s*-\s*youtube$/i, '').trim();
   const subjectKeywords = extractSubjectKeywords(intention);
+  const alignedCategories = resolveAlignedCategories(intention);
 
-  // If visiting Video (e.g. YouTube):
-  if (category === 'Video' || domain === 'youtube.com') {
-    // 1. Hard entertainment & non-work clues
-    const entertainmentClues = [
-      'trailer', 'gameplay', 'gaming', 'playthrough', 'walkthrough',
-      'reaction', 'prank', 'shorts', 'funny', 'music video', 'vlog',
-      'recipe', 'cooking', 'mukbang', 'salad', 'food', 'snack', 'asmr',
-      'minecraft', 'gta', 'roblox', 'fortnite', 'podcast', 'highlights'
-    ];
-    const isExplicitEntertainment = entertainmentClues.some(clue => titleClean.includes(clue));
-    
-    // Only allow food/cooking if user's goal was specifically about food/cooking
-    const goalMentionsFood = subjectKeywords.some(k => ['food', 'cooking', 'recipe', 'cook', 'bake', 'salad', 'kitchen', 'meal'].includes(k));
-    if (isExplicitEntertainment && !goalMentionsFood) {
-      return { aligned: false, reason: `Entertainment or leisure video detected ("${titleClean}")` };
-    }
-
-    // 2. If the user specified core subject keywords (e.g. "editing", "post training", "docker")
-    if (subjectKeywords.length > 0) {
-      const titleWords = titleClean.split(/[^a-z0-9]+/).filter(w => w.length >= 3);
-      // Check if title matches ANY of the user's subject keywords (direct substring or stem match)
-      const matchesSubject = subjectKeywords.some(keyword => {
-        if (titleClean.includes(keyword)) return true;
-        return titleWords.some(tw => stemsMatch(tw, keyword));
-      });
-      if (matchesSubject) {
-        return { aligned: true, reason: `Video matches goal topic: "${subjectKeywords.join(', ')}"` };
-      }
-
-      // If user is on YouTube home or browse page with no specific video title
-      if (!titleClean || titleClean === 'youtube') {
-        return { aligned: false, reason: 'Browsing YouTube feed without specific video' };
-      }
-
-      // Subject was specified, but video title doesn't match! (e.g. cucumber salad video during editing goal)
-      return { 
-        aligned: false, 
-        reason: `Video "${titleClean}" does not match goal subject ("${subjectKeywords.join(', ')}")` 
-      };
-    }
-
-    // 3. If goal was purely generic (e.g. "Watch video" with zero subject keywords):
-    // Only allow if title has clear educational indicators
-    const educationalWords = ['tutorial', 'course', 'how to', 'explained', 'lecture', 'guide', 'programming', 'code', 'lesson'];
-    const isEducational = educationalWords.some(w => titleClean.includes(w));
-    if (isEducational) {
-      return { aligned: true, reason: 'Educational video detected' };
-    }
-
-    return { aligned: false, reason: `Non-educational video on generic goal ("${titleClean}")` };
+  // 1. Video (YouTube, Netflix, etc.)
+  if (category === 'Video' || domLower === 'youtube.com') {
+    return evaluateVideoAlignment(titleClean, subjectKeywords);
   }
 
-  // Non-video: check general category alignment
-  const alignedCategories = resolveAlignedCategories(intention);
-  const isAligned = alignedCategories.has(category);
-  return { 
-    aligned: isAligned, 
-    reason: isAligned ? `Category [${category}] is aligned` : `Category [${category}] is not aligned` 
+  // 2. Always treat transitional login/auth flows on non-pure-entertainment sites as aligned
+  const pureLeisureDomains = new Set(['tiktok.com', 'instagram.com', 'netflix.com', 'twitch.tv', 'roblox.com']);
+  if (!pureLeisureDomains.has(domLower) && isLoginOrAuthFlow(titleClean, url)) {
+    return { aligned: true, driftType: null, reason: 'Authentication / sign-in flow' };
+  }
+
+  // 3. Direct topic match across title/domain for non-pure-leisure sites
+  const topicMatched = matchesGoalTopics(titleClean, domLower, subjectKeywords);
+
+  // 4. Shopping & Entertainment (hard distractions unless explicitly in goal)
+  if (category === 'Shopping' || category === 'Entertainment') {
+    if (alignedCategories.has(category)) {
+      return { aligned: true, driftType: null, reason: `Category [${category}] is aligned with goal` };
+    }
+    return { aligned: false, driftType: 'hard', reason: `Category [${category}] is unrelated to goal` };
+  }
+
+  // 5. Social Media (distinguish career/outreach & on-topic threads from idle feeds)
+  if (category === 'Social') {
+    if (domLower === 'linkedin.com' && (hasCareerOutreachIntent(intention) || topicMatched)) {
+      return { aligned: true, driftType: null, reason: 'Professional outreach / career work on LinkedIn' };
+    }
+    if (alignedCategories.has('Social')) {
+      return { aligned: true, driftType: null, reason: 'Social platform aligns with outreach/marketing goal' };
+    }
+    if ((domLower === 'x.com' || domLower === 'twitter.com' || domLower === 'reddit.com') && topicMatched) {
+      return { aligned: true, driftType: null, reason: `On-topic research on ${domLower}` };
+    }
+    return { aligned: false, driftType: 'hard', reason: `Social browsing on ${domLower || 'social'} is off-task` };
+  }
+
+  // 6. Reference & News: Allow if aligned by intent OR topic match; otherwise flag as GENTLE tangent drift
+  if (category === 'Reference' || category === 'News') {
+    if (alignedCategories.has(category) || topicMatched) {
+      return { aligned: true, driftType: null, reason: `${category} reading supports goal` };
+    }
+    return {
+      aligned: false,
+      driftType: 'gentle',
+      reason: `Adjacent [${category}] reading on "${cleanContentTitle(title, domLower) || domLower}" — check if still moving goal forward`
+    };
+  }
+
+  // 7. Core Work Categories (Docs, Coding, Productivity, Email, Communication)
+  if (alignedCategories.has(category) || category === 'Email' || category === 'Communication') {
+    return { aligned: true, driftType: null, reason: `Category [${category}] is aligned` };
+  }
+
+  // 8. Unknown ('Other') domains: Innocent unless showing explicit distraction clues
+  const combinedOtherText = `${titleClean} ${domLower}`;
+  if (OTHER_SITE_DISTRACTION_CLUES.some(clue => combinedOtherText.includes(clue)) && !topicMatched) {
+    return { aligned: false, driftType: 'hard', reason: `Leisure or shopping page detected on ${domLower}` };
+  }
+
+  return {
+    aligned: true,
+    driftType: null,
+    reason: topicMatched ? `Matches goal keywords on ${domLower}` : `Active work or exploration on ${domLower}`
   };
 }
 
 /**
- * Category-Aware Semantic Focus Classifier (Milestone 27 & 29).
- * Compares browsing time across category buckets against the user's focus goal.
- * Resolves each site/app via 3-tier taxonomy and validates specific video titles against goal subjects.
+ * Selects the dominant distraction domain/title from an accumulated map.
+ */
+function pickTopCulprit(map) {
+  let top = { domain: '', title: '', category: '', seconds: 0 };
+  for (const [domain, data] of Object.entries(map)) {
+    if (data.seconds > top.seconds) {
+      top = { domain, title: data.title, category: data.category || 'Distraction', seconds: data.seconds };
+    }
+  }
+  return top;
+}
+
+/**
+ * Category & Severity-Aware Semantic Focus Classifier (Milestones 27, 29, 34).
+ * Evaluates hard distractions vs gentle tangent drift against user intention.
  * 
  * @param {Object} payload - Session intention, remaining minutes, timeline chunks
- * @returns {Promise<Object>} Evaluated decision object with category breakdown
+ * @returns {Promise<Object>} Evaluated decision object with category breakdown and severity tier
  */
 export async function evaluateWithLocalSemantic(payload) {
   const intention = (payload.intention || '').trim();
-  const intentionLower = intention.toLowerCase();
   const chunks = Array.isArray(payload.timelineChunks) ? payload.timelineChunks : [];
   const remainingMinutes = payload.remainingMinutes || 0;
 
   let totalDuration = 0;
   let alignedDuration = 0;
-  let distractionDuration = 0;
+  let hardDuration = 0;
+  let gentleDuration = 0;
 
   const categoryDurations = {};
-  const distractionMap = {};
+  const hardMap = {};
+  const gentleMap = {};
+
+  const trackOffTask = (map, domain, title, category, dur) => {
+    if (!map[domain]) {
+      map[domain] = { seconds: 0, title: '', category };
+    }
+    map[domain].seconds += dur;
+    if (title && (!map[domain].title || map[domain].title === 'YouTube')) {
+      map[domain].title = title;
+    }
+  };
 
   for (const chunk of chunks) {
     const domain = (chunk.domain || '').toLowerCase();
     const appName = chunk.appName || null;
     const title = (chunk.title || '').trim();
+    const url = chunk.url || '';
     const dur = chunk.durationSeconds || 0;
     totalDuration += dur;
 
-    // 1. Resolve site/app category using 3-tier hierarchy (overrides -> curated -> cache)
-    let category = null;
-    try {
-      category = (await getSiteCategory(appName || domain)) || lookupCuratedCategory(domain) || 'Other';
-    } catch {
-      category = lookupCuratedCategory(domain) || 'Other';
-    }
-
+    const category = await resolveEffectiveCategory(domain, appName);
     categoryDurations[category] = (categoryDurations[category] || 0) + dur;
 
-    // 2. Content-Aware Alignment Check (Milestone 29: validates specific video titles against goal topics)
-    const contentCheck = isContentAlignedWithGoal(title, domain, category, intention);
-    let isChunkAligned = contentCheck.aligned;
-
-    if (category === 'Email' || category === 'Communication') {
-      // Brief email/comms during work is tolerated
-      isChunkAligned = true;
-    }
-
-    // 3. Accumulate aligned vs distraction metrics
-    if (!isChunkAligned) {
-      distractionDuration += dur;
-      if (!distractionMap[domain]) {
-        distractionMap[domain] = { seconds: 0, title: '', category };
-      }
-      distractionMap[domain].seconds += dur;
-      if (title && (!distractionMap[domain].title || distractionMap[domain].title === 'YouTube')) {
-        distractionMap[domain].title = title;
-      }
-    } else {
+    const contentCheck = isContentAlignedWithGoal(title, domain, category, intention, url);
+    if (contentCheck.aligned) {
       alignedDuration += dur;
-    }
-  }
-
-  // Find the primary distraction culprit
-  let topDistractionDomain = '';
-  let topDistractionTitle = '';
-  let topDistractionCategory = '';
-  let topDistractionSeconds = 0;
-  for (const [dom, data] of Object.entries(distractionMap)) {
-    if (data.seconds > topDistractionSeconds) {
-      topDistractionSeconds = data.seconds;
-      topDistractionDomain = dom;
-      topDistractionTitle = data.title;
-      topDistractionCategory = data.category || 'Distraction';
+    } else if (contentCheck.driftType === 'gentle') {
+      gentleDuration += dur;
+      trackOffTask(gentleMap, domain, title, category, dur);
+    } else {
+      hardDuration += dur;
+      trackOffTask(hardMap, domain, title, category, dur);
     }
   }
 
@@ -591,6 +742,7 @@ export async function evaluateWithLocalSemantic(payload) {
   if (totalDuration === 0) {
     return {
       status: 'focused',
+      severity: 'gentle',
       alignment_score: 95,
       nudge_warranted: false,
       reasoning: `Deep offline work detected for goal: "${payload.intention}".`,
@@ -599,67 +751,93 @@ export async function evaluateWithLocalSemantic(payload) {
     };
   }
 
-  const distractionRatio = distractionDuration / totalDuration;
+  const offTaskDuration = hardDuration + gentleDuration;
+  const hardRatio = hardDuration / totalDuration;
+  const offTaskRatio = offTaskDuration / totalDuration;
   const alignmentScore = Math.max(5, Math.min(100, Math.round((alignedDuration / totalDuration) * 100)));
 
   // Recency Guard (Milestone 30): If the user already self-corrected to an aligned tab for >= 15s,
-  // do not penalize them or fire a stale nudge for an older past distraction!
+  // suppress stale alerts for an older distraction in the window.
   const lastChunk = chunks.length > 0 ? chunks[chunks.length - 1] : null;
-  let isRecentChunkAligned = false;
-  if (lastChunk) {
-    const lastCheck = isContentAlignedWithGoal(lastChunk.title || '', lastChunk.domain || '', '', intention);
-    if (lastCheck.aligned && (lastChunk.durationSeconds || 0) >= 15) {
-      isRecentChunkAligned = true;
+  if (lastChunk && (lastChunk.durationSeconds || 0) >= 15) {
+    const lastDom = (lastChunk.domain || '').toLowerCase();
+    const lastCat = await resolveEffectiveCategory(lastDom, lastChunk.appName || null);
+    const lastCheck = isContentAlignedWithGoal(lastChunk.title || '', lastDom, lastCat, intention, lastChunk.url || '');
+    if (lastCheck.aligned) {
+      return {
+        status: 'focused',
+        severity: 'gentle',
+        alignment_score: Math.max(75, alignmentScore),
+        nudge_warranted: false,
+        reasoning: `User self-corrected and is currently engaged in aligned content ("${lastChunk.title || lastChunk.domain}").`,
+        nudge_message: `Great focus! Keep building your momentum on "${payload.intention}".`,
+        category_breakdown: categoryDurations
+      };
     }
   }
 
-  if (isRecentChunkAligned) {
-    return {
-      status: 'focused',
-      alignment_score: Math.max(75, alignmentScore),
-      nudge_warranted: false,
-      reasoning: `User self-corrected and is currently engaged in aligned content ("${lastChunk.title || lastChunk.domain}").`,
-      nudge_message: `Great focus! Keep building your momentum on "${payload.intention}".`,
-      category_breakdown: categoryDurations
-    };
-  }
-
-  // Nudge triggered if user spent >= 15 seconds on distraction AND distraction is >= 30% of window
-  // (or >= 10s if >= 80% of window is distraction)
-  const nudgeWarranted = (distractionDuration >= 15 && distractionRatio >= 0.3) || (distractionDuration >= 10 && distractionRatio >= 0.8);
-
-  const sanitizedTitle = cleanContentTitle(topDistractionTitle, topDistractionDomain);
-  const targetLabel = sanitizedTitle && sanitizedTitle !== 'YouTube'
-    ? `"${sanitizedTitle}"`
-    : topDistractionDomain;
-  const categoryLabel = topDistractionCategory ? `[${topDistractionCategory}] ` : '';
-
-  if (nudgeWarranted) {
-    const empatheticMessage = generateEmpatheticNudgeMessage({
-      goal: payload.intention,
-      cleanTitle: sanitizedTitle,
-      domain: topDistractionDomain,
-      category: topDistractionCategory,
-      remainingMinutes
-    });
+  // Tier 1: Hard Distraction Trigger (>= 15s and >= 30% of window, or >= 10s if >= 80%)
+  const hardNudgeWarranted = (hardDuration >= 15 && hardRatio >= 0.3) || (hardDuration >= 10 && hardRatio >= 0.8);
+  if (hardNudgeWarranted) {
+    const culprit = pickTopCulprit(hardMap);
+    const sanitizedTitle = cleanContentTitle(culprit.title, culprit.domain);
+    const targetLabel = sanitizedTitle && sanitizedTitle !== 'YouTube' ? `"${sanitizedTitle}"` : culprit.domain;
+    const categoryLabel = culprit.category ? `[${culprit.category}] ` : '';
 
     return {
       status: 'distracted',
+      severity: 'hard',
       alignment_score: alignmentScore,
       nudge_warranted: true,
-      reasoning: `Goal is "${payload.intention}", but spent ${formatDurationHelper(topDistractionSeconds)} on ${categoryLabel}${targetLabel}.`,
-      nudge_message: empatheticMessage,
+      reasoning: `Goal is "${payload.intention}", but spent ${formatDurationHelper(culprit.seconds)} on ${categoryLabel}${targetLabel}.`,
+      nudge_message: generateEmpatheticNudgeMessage({
+        goal: payload.intention,
+        cleanTitle: sanitizedTitle,
+        domain: culprit.domain,
+        category: culprit.category,
+        severity: 'hard',
+        remainingMinutes
+      }),
       category_breakdown: categoryDurations
     };
   }
 
-  // If there was noticeable distraction but under the trigger threshold, reflect drifting status
-  if (distractionDuration > 5 && distractionRatio >= 0.3) {
+  // Tier 2: Gentle Tangent Drift Trigger (patient: waits >= 120s of tangent reading, or >= 90s if >= 80% tangent)
+  const gentleNudgeWarranted = (gentleDuration >= 120 && offTaskRatio >= 0.4) || (gentleDuration >= 90 && offTaskRatio >= 0.8);
+  if (gentleNudgeWarranted) {
+    const culprit = pickTopCulprit(gentleMap);
+    const sanitizedTitle = cleanContentTitle(culprit.title, culprit.domain);
+    const targetLabel = sanitizedTitle || culprit.domain;
+
     return {
       status: 'drifting',
+      severity: 'gentle',
+      alignment_score: alignmentScore,
+      nudge_warranted: true,
+      reasoning: `Slow tangent reading in [${culprit.category}] ${targetLabel} for ${formatDurationHelper(culprit.seconds)}.`,
+      nudge_message: generateEmpatheticNudgeMessage({
+        goal: payload.intention,
+        cleanTitle: sanitizedTitle,
+        domain: culprit.domain,
+        category: culprit.category,
+        severity: 'gentle',
+        remainingMinutes
+      }),
+      category_breakdown: categoryDurations
+    };
+  }
+
+  // Monitoring sub-threshold drift
+  if (offTaskDuration > 5 && offTaskRatio >= 0.3) {
+    const activeMap = hardDuration > 0 ? hardMap : gentleMap;
+    const culprit = pickTopCulprit(activeMap);
+    const targetLabel = cleanContentTitle(culprit.title, culprit.domain) || culprit.domain;
+    return {
+      status: 'drifting',
+      severity: gentleDuration > hardDuration ? 'gentle' : 'hard',
       alignment_score: alignmentScore,
       nudge_warranted: false,
-      reasoning: `Brief detour into ${targetLabel} (${distractionDuration}s). Monitoring focus.`,
+      reasoning: `Brief detour into ${targetLabel} (${offTaskDuration}s). Monitoring focus.`,
       nudge_message: `Brief detour detected. Keep your momentum going on "${payload.intention}".`,
       category_breakdown: categoryDurations
     };
@@ -667,9 +845,10 @@ export async function evaluateWithLocalSemantic(payload) {
 
   return {
     status: 'focused',
+    severity: 'gentle',
     alignment_score: alignmentScore,
     nudge_warranted: false,
-    reasoning: `Browsing activity aligns with your focus categories for "${payload.intention}".`,
+    reasoning: `Browsing activity aligns with your focus goals for "${payload.intention}".`,
     nudge_message: `Solid focus! You're making steady progress on "${payload.intention}".`,
     category_breakdown: categoryDurations
   };

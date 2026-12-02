@@ -97,13 +97,20 @@ export const CURATED_CATEGORIES = {
   'developer.mozilla.org': 'Coding',
   'w3schools.com': 'Coding',
   'dev.to': 'Coding',
-  'claude.ai': 'Coding',
-  'chatgpt.com': 'Coding',
-  'gemini.google.com': 'Coding',
-  'deepseek.com': 'Coding',
+  'claude.ai': 'Productivity',
+  'chatgpt.com': 'Productivity',
+  'gemini.google.com': 'Productivity',
+  'perplexity.ai': 'Productivity',
+  'instinct.com': 'Productivity',
+  'poe.com': 'Productivity',
+  'grok.com': 'Productivity',
+  'anthropic.com': 'Reference',
+  'openai.com': 'Reference',
+  'deepseek.com': 'Productivity',
   'gist.github.com': 'Coding',
   'cursor.com': 'Coding',
   'v0.dev': 'Coding',
+  'vercel.com': 'Coding',
 
   // Email
   'outlook.live.com': 'Email',
@@ -157,7 +164,7 @@ export const CURATED_CATEGORIES = {
   'harvard.edu': 'Reference',
   'scholar.google.com': 'Reference',
 
-  // Productivity & Work Management
+  // Productivity & Work Management & Career Portals
   'trello.com': 'Productivity',
   'jira.atlassian.com': 'Productivity',
   'atlassian.net': 'Productivity',
@@ -171,6 +178,16 @@ export const CURATED_CATEGORIES = {
   'airtable.com': 'Productivity',
   'basecamp.com': 'Productivity',
   'todoist.com': 'Productivity',
+  'wellfound.com': 'Productivity',
+  'workatastartup.com': 'Productivity',
+  'ycombinator.com': 'Productivity',
+  'greenhouse.io': 'Productivity',
+  'lever.co': 'Productivity',
+  'ashbyhq.com': 'Productivity',
+  'crunchbase.com': 'Productivity',
+  'producthunt.com': 'Productivity',
+  'indeed.com': 'Productivity',
+  'glassdoor.com': 'Productivity',
 
   // Entertainment & Music
   'spotify.com': 'Entertainment',

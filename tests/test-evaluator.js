@@ -30,6 +30,7 @@ const {
   extractSubjectKeywords,
   isContentAlignedWithGoal,
   cleanContentTitle,
+  cleanGoalForCopy,
   generateEmpatheticNudgeMessage,
   sanitizeCloudPayload
 } = await import('../utils/ai-client.js');
@@ -318,7 +319,89 @@ async function runTests() {
   assert(fakeDom.innerHTML.includes('&lt;img'), 'Must be safely entity-encoded as plain text');
   console.log('  ✅ Passed!');
 
-  console.log('\n🎉 ALL TESTS (INCLUDING ISSUE #3 XSS FIX) PASSED SUCCESSFULLY!');
+  // Test 13: Milestone 34 - Unknown AI/Startup Sites, Login Flows & Founder Outreach Intent
+  console.log('Test 13: Milestone 34 - Personal assistant login & founder outreach aligned cleanly');
+  const complexGoal = 'the goal is to explore personal assistants, and reach to founders for a job';
+
+  const instinctLogin = isContentAlignedWithGoal(
+    'Sign in to Instinct',
+    'instinct.com',
+    'Other',
+    complexGoal,
+    'https://app.instinct.com/login?websiteVisitId=123'
+  );
+  assert.strictEqual(instinctLogin.aligned, true, 'Sign in to Instinct MUST be aligned');
+
+  const linkedinOutreach = isContentAlignedWithGoal(
+    'Feed | LinkedIn',
+    'linkedin.com',
+    'Social',
+    complexGoal
+  );
+  assert.strictEqual(linkedinOutreach.aligned, true, 'LinkedIn MUST be aligned during founder outreach for a job');
+
+  // Same LinkedIn during coding/algorithms goal MUST NOT be aligned
+  const linkedinDuringStudy = isContentAlignedWithGoal(
+    'Feed | LinkedIn',
+    'linkedin.com',
+    'Social',
+    'Study graph algorithms for interview'
+  );
+  assert.strictEqual(linkedinDuringStudy.aligned, false, 'LinkedIn feed is distraction during algorithm study');
+  assert.strictEqual(linkedinDuringStudy.driftType, 'hard');
+
+  const unknownAgentTool = isContentAlignedWithGoal(
+    'Personal Agent Workspace',
+    'treg.to',
+    'Other',
+    complexGoal
+  );
+  assert.strictEqual(unknownAgentTool.aligned, true, 'Unknown non-leisure site must NOT be penalized as distraction');
+
+  const cleanedComplexGoal = cleanGoalForCopy(complexGoal);
+  assert.strictEqual(cleanedComplexGoal, 'explore personal assistants', 'Must strip "the goal is to" and clamp long multi-clause goal');
+  console.log('  ✅ Passed!');
+
+  // Test 14: Milestone 34 - Two-Tier Drift Severity (Hard Distraction vs Gentle Tangent)
+  console.log('Test 14: Milestone 34 - Gentle Check-In for slow wiki/news tangents vs Hard Alert for social/video');
+  const briefWikiDecision = await evaluateWithLocalSemantic({
+    intention: 'Reach out to founders for a job',
+    remainingMinutes: 20,
+    targetDurationMinutes: 30,
+    timelineChunks: [
+      { domain: 'linkedin.com', title: 'Founder Profile | LinkedIn', durationSeconds: 60 },
+      { domain: 'wikipedia.org', title: 'History of Espresso - Wikipedia', durationSeconds: 45 }
+    ]
+  });
+  assert.strictEqual(briefWikiDecision.nudge_warranted, false, 'Brief 45s tangent reading must NOT trigger premature nudge');
+
+  const longWikiDecision = await evaluateWithLocalSemantic({
+    intention: 'Reach out to founders for a job',
+    remainingMinutes: 15,
+    targetDurationMinutes: 30,
+    timelineChunks: [
+      { domain: 'linkedin.com', title: 'Founder Profile | LinkedIn', durationSeconds: 60 },
+      { domain: 'wikipedia.org', title: 'History of Espresso - Wikipedia', durationSeconds: 180 }
+    ]
+  });
+  assert.strictEqual(longWikiDecision.nudge_warranted, true, 'Sustained 3m tangent reading SHOULD trigger gentle check-in');
+  assert.strictEqual(longWikiDecision.severity, 'gentle', 'Wiki tangent must have severity "gentle"');
+  assert.strictEqual(longWikiDecision.status, 'drifting', 'Status should be drifting, not distracted');
+  assert(/interesting read/i.test(longWikiDecision.nudge_message), 'Gentle check-in must use calm reflective phrasing');
+
+  const hardSocialDecision = await evaluateWithLocalSemantic({
+    intention: 'Reach out to founders for a job',
+    remainingMinutes: 15,
+    targetDurationMinutes: 30,
+    timelineChunks: [
+      { domain: 'instagram.com', title: 'Reels • Instagram', durationSeconds: 30 }
+    ]
+  });
+  assert.strictEqual(hardSocialDecision.nudge_warranted, true);
+  assert.strictEqual(hardSocialDecision.severity, 'hard', 'Instagram reels must trigger urgent "hard" distraction');
+  console.log('  ✅ Passed!');
+
+  console.log('\n🎉 ALL TESTS (INCLUDING MILESTONE 34 SMART INTENT & SEVERITY ENGINE) PASSED SUCCESSFULLY!');
 }
 
 runTests().catch(err => {

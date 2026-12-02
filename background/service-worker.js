@@ -216,18 +216,21 @@ export async function evaluateHeartbeat(isManualTrigger = false) {
       currentCategory = lookupCuratedCategory(activeDomain) || 'Other';
     }
 
-    const alignment = isContentAlignedWithGoal(activeTitle, activeDomain, currentCategory, session.intention);
+    const alignment = isContentAlignedWithGoal(activeTitle, activeDomain, currentCategory, session.intention, activeTab?.url || '');
     isCurrentlyAligned = alignment.aligned;
 
     if (!alignment.aligned) {
       setLastDistractingTabId(activeTab.id);
-      const activeElapsedSecs = Math.max(60, Math.round(sessionElapsedMs / 1000));
+      const fallbackSecs = alignment.driftType === 'gentle'
+        ? Math.max(30, Math.round(sessionElapsedMs / 1000))
+        : Math.max(60, Math.round(sessionElapsedMs / 1000));
       const existingDistraction = timelineChunks.find(c => c.domain === activeDomain);
       if (!existingDistraction) {
         timelineChunks.push({
           domain: activeDomain,
           title: activeTitle || activeDomain,
-          durationSeconds: activeElapsedSecs,
+          url: activeTab?.url || '',
+          durationSeconds: fallbackSecs,
           category: currentCategory,
           timestamp: now
         });
@@ -335,6 +338,7 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
   let inPageDelivered = false;
 
   // 1. In-Page Floating Focus Banner (Default & Recommended)
+  const severity = aiDecision.severity || (aiDecision.status === 'drifting' ? 'gentle' : 'hard');
   if (deliveryMode === 'in_page' || deliveryMode === 'both') {
     try {
       const distractingTabId = getLastDistractingTabId();
@@ -344,9 +348,19 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
       if (isTargetTab && activeTab.id && activeTab.url && !activeTab.url.startsWith('chrome://') && !activeTab.url.startsWith('chrome-extension://')) {
         await chrome.scripting.executeScript({
           target: { tabId: activeTab.id },
-          func: (nudgeMsg) => {
+          func: (nudgeMsg, nudgeSeverity) => {
             const existing = document.getElementById('nudgethrough-floating-nudge');
             if (existing) existing.remove();
+
+            const isGentle = nudgeSeverity === 'gentle';
+            const borderColor = isGentle ? 'rgba(245, 158, 11, 0.45)' : 'rgba(239, 68, 68, 0.45)';
+            const glowColor = isGentle ? 'rgba(245, 158, 11, 0.22)' : 'rgba(239, 68, 68, 0.25)';
+            const badgeBg = isGentle ? 'rgba(245, 158, 11, 0.14)' : 'rgba(239, 68, 68, 0.15)';
+            const badgeBorder = isGentle ? 'rgba(245, 158, 11, 0.35)' : 'rgba(239, 68, 68, 0.35)';
+            const badgeColor = isGentle ? '#fbbf24' : '#f87171';
+            const dotColor = isGentle ? '#f59e0b' : '#ef4444';
+            const badgeLabel = isGentle ? 'Gentle Check-In' : 'Focus Drift Detected';
+            const actionLabel = isGentle ? 'Refocus & Close Tab' : 'Back to Work & Close Tab';
 
             const toast = document.createElement('div');
             toast.id = 'nudgethrough-floating-nudge';
@@ -359,9 +373,9 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
                 z-index: 2147483647;
                 background: rgba(13, 17, 23, 0.96);
                 backdrop-filter: blur(16px);
-                border: 1px solid rgba(239, 68, 68, 0.45);
+                border: 1px solid ${borderColor};
                 border-radius: 14px;
-                box-shadow: 0 16px 48px rgba(0,0,0,0.85), 0 0 24px rgba(239, 68, 68, 0.25);
+                box-shadow: 0 16px 48px rgba(0,0,0,0.85), 0 0 24px ${glowColor};
                 padding: 14px 20px;
                 display: flex;
                 align-items: center;
@@ -390,9 +404,9 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
                 ">
                   <div style="display: flex; align-items: center; gap: 8px;">
                     <span style="
-                      background: rgba(239, 68, 68, 0.15);
-                      border: 1px solid rgba(239, 68, 68, 0.35);
-                      color: #f87171;
+                      background: ${badgeBg};
+                      border: 1px solid ${badgeBorder};
+                      color: ${badgeColor};
                       font-size: 10px;
                       font-weight: 700;
                       text-transform: uppercase;
@@ -403,8 +417,8 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
                       align-items: center;
                       gap: 5px;
                     ">
-                      <span style="width: 6px; height: 6px; border-radius: 50%; background: #ef4444; box-shadow: 0 0 8px #ef4444; animation: pulseDot 2s infinite;"></span>
-                      Focus Drift Detected
+                      <span style="width: 6px; height: 6px; border-radius: 50%; background: ${dotColor}; box-shadow: 0 0 8px ${dotColor}; animation: pulseDot 2s infinite;"></span>
+                      ${badgeLabel}
                     </span>
                     <span style="font-size: 11px; color: #8b949e; font-weight: 500;">NudgeThrough</span>
                   </div>
@@ -424,7 +438,7 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
                     white-space: nowrap;
                     box-shadow: 0 2px 10px rgba(99,102,241,0.45);
                     transition: transform 0.15s ease;
-                  ">Back to Work &amp; Close Tab</button>
+                  ">${actionLabel}</button>
                   <button id="nudgethrough-toast-break" style="
                     background: rgba(255, 255, 255, 0.08);
                     border: 1px solid rgba(255, 255, 255, 0.14);
@@ -480,7 +494,7 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
               }
             }, 40000);
           },
-          args: [aiDecision.nudge_message || 'Ready to refocus on your goal?']
+          args: [aiDecision.nudge_message || 'Ready to refocus on your goal?', severity]
         });
         inPageDelivered = true;
         console.log(`[NudgeThrough] 🎯 In-Page Focus Banner delivered onto Tab ID: ${activeTab.id}`);
@@ -1060,8 +1074,9 @@ async function handleTab(tab) {
   const domain = tab && tab.url ? extractDomain(tab.url) : null;
   const tabId = tab ? tab.id : null;
 
-  // Dynamic Category & Goal-Aware Distraction Detection (Milestone 27)
+  // Dynamic Category & Goal-Aware Distraction Detection (Milestone 27 & 34)
   let isDistraction = false;
+  let driftType = null;
   let activeSession = null;
   let currentCategory = 'Other';
   try {
@@ -1076,8 +1091,9 @@ async function handleTab(tab) {
     }
 
     if (activeSession && activeSession.status === 'active') {
-      const alignment = isContentAlignedWithGoal(tab?.title || '', domain, currentCategory, activeSession.intention);
+      const alignment = isContentAlignedWithGoal(tab?.title || '', domain, currentCategory, activeSession.intention, tab?.url || '');
       isDistraction = !alignment.aligned;
+      driftType = alignment.driftType || null;
     } else {
       // Outside active focus session, treat leisure sites normally
       isDistraction = ['Social', 'Shopping', 'Entertainment'].includes(currentCategory);
@@ -1087,6 +1103,7 @@ async function handleTab(tab) {
       setLastDistractingTabId(tabId);
     } else {
       setLastWorkTabId(tabId);
+      setLastDistractingTabId(null);
     }
   }
 
@@ -1103,19 +1120,22 @@ async function handleTab(tab) {
   try {
     if (activeSession && activeSession.status === 'active') {
       if (domain && isDistraction) {
+        const delayMins = driftType === 'gentle' ? 2 : 1;
+        const triggerSecs = driftType === 'gentle' ? 120 : 60;
+
         // 1. Arm the reactive alarm only if not already ticking (avoids reset on URL change)
         const existingAlarm = await chrome.alarms.get(REACTIVE_DRIFT_ALARM_NAME);
         if (!existingAlarm) {
-          chrome.alarms.create(REACTIVE_DRIFT_ALARM_NAME, { delayInMinutes: 1 });
-          console.log(`[NudgeThrough] ⚠️ Distraction tab active (${domain} [${currentCategory}]). Reactive drift watchdog armed (1m).`);
+          chrome.alarms.create(REACTIVE_DRIFT_ALARM_NAME, { delayInMinutes: delayMins });
+          console.log(`[NudgeThrough] ⚠️ ${driftType === 'gentle' ? 'Tangent' : 'Distraction'} tab active (${domain} [${currentCategory}]). Reactive watchdog armed (${delayMins}m).`);
         }
 
-        // 2. Immediate in-flight check: If already on a distraction for >= 60s, evaluate immediately!
+        // 2. Immediate in-flight check: Evaluate once sustained past severity threshold
         const inFlight = getCurrentSession();
         if (inFlight && inFlight.domain) {
           const inFlightSecs = Math.round((Date.now() - inFlight.startTime) / 1000);
-          if (inFlightSecs >= 60) {
-            console.log(`[NudgeThrough] 🚨 Distraction sustained for ${inFlightSecs}s. Triggering immediate evaluation!`);
+          if (inFlightSecs >= triggerSecs) {
+            console.log(`[NudgeThrough] 🚨 ${driftType === 'gentle' ? 'Tangent' : 'Distraction'} sustained for ${inFlightSecs}s. Triggering immediate evaluation!`);
             await evaluateHeartbeat(false);
           }
         }

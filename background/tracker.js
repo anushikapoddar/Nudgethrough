@@ -78,7 +78,7 @@ export function getLastWorkTabId() {
  * @param {number | null} tabId 
  */
 export function setLastDistractingTabId(tabId) {
-  if (typeof tabId === 'number') {
+  if (typeof tabId === 'number' || tabId === null) {
     lastDistractingTabId = tabId;
   }
 }
