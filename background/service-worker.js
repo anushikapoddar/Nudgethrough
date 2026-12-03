@@ -36,7 +36,10 @@ import {
   getGoalFeedbackMemory,
   saveGoalFeedback,
   recordFocusNudgeEvent,
-  computeNudgeEscalationLevel
+  computeNudgeEscalationLevel,
+  activateDomainCooldown,
+  getActiveDomainCooldown,
+  clearDomainCooldown
 } from './storage.js';
 import {
   testAIConnection,
@@ -1153,23 +1156,195 @@ async function completeFocusSessionLifecycle(status = 'completed') {
 }
 
 /**
+ * Intercepts attempts to reopen a domain currently under temporary session cooldown (Milestone 38).
+ * Injects a full-viewport frosted Cooldown Shield with live ticking countdown.
+ */
+export async function deliverCooldownShield(tabId, domain, cooldown, session) {
+  if (!tabId || !domain || !cooldown) return false;
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      func: (blockedDomain, untilMs, strikes, isSessionLock, goalText) => {
+        document.getElementById('nudgethrough-floating-nudge')?.remove();
+        document.getElementById('nudgethrough-cooldown-shield')?.remove();
+
+        const overlay = document.createElement('div');
+        overlay.id = 'nudgethrough-cooldown-shield';
+        overlay.innerHTML = `
+          <div style="
+            position: fixed;
+            inset: 0;
+            z-index: 2147483647;
+            background: rgba(7, 10, 15, 0.92);
+            backdrop-filter: blur(18px);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            animation: cooldownFade 0.2s ease;
+          ">
+            <style>
+              @keyframes cooldownFade {
+                from { opacity: 0; transform: scale(0.98); }
+                to { opacity: 1; transform: scale(1); }
+              }
+            </style>
+            <div style="
+              width: 92%;
+              max-width: 460px;
+              background: #0d1117;
+              border: 1.5px solid rgba(239, 68, 68, 0.65);
+              border-radius: 18px;
+              box-shadow: 0 24px 72px rgba(0,0,0,0.95), 0 0 42px rgba(239, 68, 68, 0.3);
+              padding: 28px;
+              color: #f0f6fc;
+              display: flex;
+              flex-direction: column;
+              gap: 16px;
+              text-align: center;
+            ">
+              <div style="display: flex; justify-content: center;">
+                <span id="nudgethrough-cooldown-badge" style="
+                  background: rgba(239, 68, 68, 0.18);
+                  border: 1px solid rgba(239, 68, 68, 0.45);
+                  color: #fca5a5;
+                  font-size: 11px;
+                  font-weight: 800;
+                  text-transform: uppercase;
+                  letter-spacing: 0.7px;
+                  padding: 4px 12px;
+                  border-radius: 9999px;
+                "></span>
+              </div>
+
+              <div>
+                <div id="nudgethrough-cooldown-title" style="font-size: 18px; font-weight: 700; color: #f8fafc;"></div>
+                <div id="nudgethrough-cooldown-subtitle" style="font-size: 13px; color: #94a3b8; margin-top: 6px; line-height: 1.45;"></div>
+              </div>
+
+              <div style="
+                background: rgba(255, 255, 255, 0.04);
+                border: 1px solid rgba(255, 255, 255, 0.08);
+                border-radius: 12px;
+                padding: 14px;
+              ">
+                <div id="nudgethrough-cooldown-timer" style="
+                  font-size: 28px;
+                  font-weight: 800;
+                  font-variant-numeric: tabular-nums;
+                  color: #f87171;
+                  letter-spacing: 0.5px;
+                "></div>
+                <div id="nudgethrough-cooldown-goal" style="font-size: 11px; color: #8b949e; margin-top: 4px;"></div>
+              </div>
+
+              <button id="nudgethrough-cooldown-close" style="
+                width: 100%;
+                background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
+                border: none;
+                border-radius: 10px;
+                color: #ffffff;
+                font-size: 13px;
+                font-weight: 700;
+                padding: 12px 18px;
+                cursor: pointer;
+                box-shadow: 0 4px 16px rgba(99,102,241,0.45);
+              ">Jump Back to Work &amp; Close Tab</button>
+
+              <button id="nudgethrough-cooldown-ontask" style="
+                background: transparent;
+                border: 1px solid rgba(255, 255, 255, 0.12);
+                border-radius: 8px;
+                color: #94a3b8;
+                font-size: 12px;
+                font-weight: 500;
+                padding: 8px 12px;
+                cursor: pointer;
+              ">Actually Needed for This Goal (Mark On-Task)</button>
+            </div>
+          </div>
+        `;
+
+        // Populate all dynamic fields safely via textContent (XSS-safe)
+        overlay.querySelector('#nudgethrough-cooldown-badge').textContent = isSessionLock
+          ? `Session Lock • Strike #${strikes}`
+          : `Cooldown Lock • Strike #${strikes}`;
+        overlay.querySelector('#nudgethrough-cooldown-title').textContent = `${blockedDomain} is paused`;
+        overlay.querySelector('#nudgethrough-cooldown-subtitle').textContent = isSessionLock
+          ? 'Locked until this focus block finishes so you can protect your momentum.'
+          : 'You closed this site to refocus. Stay out of the loop until the timer clears.';
+        overlay.querySelector('#nudgethrough-cooldown-goal').textContent = `Active Goal: ${goalText}`;
+
+        const timerEl = overlay.querySelector('#nudgethrough-cooldown-timer');
+        const renderClock = () => {
+          const secs = Math.max(0, Math.ceil((untilMs - Date.now()) / 1000));
+          const mins = Math.floor(secs / 60);
+          const rem = secs % 60;
+          timerEl.textContent = `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+          return secs;
+        };
+
+        renderClock();
+        const interval = setInterval(() => {
+          const left = renderClock();
+          if (left <= 0) {
+            clearInterval(interval);
+            document.getElementById('nudgethrough-cooldown-shield')?.remove();
+          }
+        }, 1000);
+
+        document.body.appendChild(overlay);
+
+        document.getElementById('nudgethrough-cooldown-close')?.addEventListener('click', () => {
+          clearInterval(interval);
+          chrome.runtime.sendMessage({ type: 'NUDGE_ACTION_BACK_TO_WORK', fromCooldownShield: true });
+          overlay.remove();
+        });
+        document.getElementById('nudgethrough-cooldown-ontask')?.addEventListener('click', () => {
+          clearInterval(interval);
+          chrome.runtime.sendMessage({ type: 'NUDGE_ACTION_MARK_ON_TASK', domain: blockedDomain, title: document.title });
+          overlay.remove();
+        });
+      },
+      args: [
+        domain,
+        cooldown.until,
+        cooldown.strikes || 1,
+        Boolean(cooldown.lockedUntilSessionEnd),
+        session?.intention || 'Focused Work'
+      ]
+    });
+    console.log(`[NudgeThrough] 🛡️ Cooldown Shield active on "${domain}" (${cooldown.remainingSeconds}s left)`);
+    return true;
+  } catch (err) {
+    console.debug('[NudgeThrough] Cooldown shield injection notice:', err.message);
+    return false;
+  }
+}
+
+/**
  * Closes the distracting tab and refocuses the user's primary work tab (Milestone 24)
  * @param {string} notifId 
+ * @param {{ fromCooldownShield?: boolean }} [options]
  */
-async function executeBackToWorkAndCloseDistraction(notifId) {
+async function executeBackToWorkAndCloseDistraction(notifId, options = {}) {
   console.log('[NudgeThrough] 🚀 Action triggered: Back to Work & Close Distraction');
   await chrome.notifications.clear(notifId);
-  // Reset cooldown & record strike closure so immediate repeat visits trigger escalation
-  lastNudgeTime = 0;
-  await recordFocusNudgeEvent({ action: 'closed' });
 
   const DISTRACTION_SET = new Set(['youtube.com', 'instagram.com', 'x.com', 'twitter.com', 'tiktok.com', 'reddit.com', 'facebook.com', 'netflix.com']);
   const distractingTabId = getLastDistractingTabId();
   const workTabId = getLastWorkTabId();
+  let closedDomain = '';
 
-  // 1. Physically close the offending tab
+  // 1. Physically close the offending tab and capture its domain
   try {
     if (distractingTabId && distractingTabId !== workTabId) {
+      try {
+        const targetTab = await chrome.tabs.get(distractingTabId);
+        if (targetTab && targetTab.url) {
+          closedDomain = extractDomain(targetTab.url) || '';
+        }
+      } catch {}
       await chrome.tabs.remove(distractingTabId);
       console.log(`[NudgeThrough] 🛑 Closed distracting tab (Tab ID: ${distractingTabId})`);
     } else {
@@ -1177,6 +1352,7 @@ async function executeBackToWorkAndCloseDistraction(notifId) {
       if (activeTab && activeTab.id !== workTabId) {
         const dom = extractDomain(activeTab.url || '');
         if (DISTRACTION_SET.has(dom)) {
+          closedDomain = dom;
           await chrome.tabs.remove(activeTab.id);
           console.log(`[NudgeThrough] 🛑 Closed active distraction tab: ${dom} (Tab ID: ${activeTab.id})`);
         }
@@ -1184,6 +1360,15 @@ async function executeBackToWorkAndCloseDistraction(notifId) {
     }
   } catch (err) {
     console.debug('[NudgeThrough] Distracting tab close notice:', err.message);
+  }
+
+  // Record strike closure & activate temporary cooldown unless simply obeying an existing Cooldown Shield
+  if (!options.fromCooldownShield) {
+    lastNudgeTime = 0;
+    await recordFocusNudgeEvent({ domain: closedDomain, action: 'closed' });
+    if (closedDomain) {
+      await activateDomainCooldown(closedDomain);
+    }
   }
 
   // 2. Focus and switch back to the work tab
@@ -1359,7 +1544,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
       const completed = updateCurrentTabTitle(tabId, changeInfo.title);
       await persistCompletedStretch(completed);
       await handleTab(tab);
-    } else if (changeInfo.url) {
+    } else if (changeInfo.url || changeInfo.status === 'complete') {
       await handleTab(tab);
     }
   }
@@ -1507,7 +1692,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === 'NUDGE_ACTION_BACK_TO_WORK') {
     (async () => {
       try {
-        await executeBackToWorkAndCloseDistraction('toast_action');
+        await executeBackToWorkAndCloseDistraction('toast_action', {
+          fromCooldownShield: Boolean(message.fromCooldownShield)
+        });
         sendResponse({ success: true });
       } catch (err) {
         console.error('[NudgeThrough] Error executing in-tab back to work:', err);
@@ -1538,6 +1725,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             goalKeywords: extractSubjectKeywords(session.intention),
             sessionId: session.sessionId
           });
+          await clearDomainCooldown(domain);
           console.log(`[NudgeThrough] Learned goal-scoped exception: "${domain}" is ON-TASK for "${session.intention}"`);
         }
 
@@ -1804,10 +1992,18 @@ async function handleTab(tab) {
   const completedSession = transitionToDomain(domain, tabId, title);
   await persistCompletedStretch(completedSession);
 
-  // Reactive drift watchdog & in-flight trigger during active focus sessions
+  // Reactive drift watchdog & instant cooldown interception during active focus sessions
   try {
     if (activeSession && activeSession.status === 'active') {
       if (domain && isDistraction) {
+        // 0. Check if domain is under an active temporary Cooldown Lock (Milestone 38)
+        const activeCooldown = getActiveDomainCooldown(activeSession, domain);
+        if (activeCooldown && tabId) {
+          await chrome.alarms.clear(REACTIVE_DRIFT_ALARM_NAME);
+          await deliverCooldownShield(tabId, domain, activeCooldown, activeSession);
+          return;
+        }
+
         const isRepeatStrike = (activeSession.closedDistractionCount || 0) >= 1 || (activeSession.nudgeCount || 0) >= 1;
         const delayMins = driftType === 'gentle' ? 2 : (isRepeatStrike ? 0.5 : 1);
         const triggerSecs = driftType === 'gentle' ? 120 : (isRepeatStrike ? 20 : 60);

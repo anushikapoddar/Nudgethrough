@@ -339,6 +339,7 @@ export async function startFocusSession(intention, durationMinutes = 25) {
     nudgeCount: 0,
     closedDistractionCount: 0,
     domainNudgeCounts: {},
+    domainCooldowns: {},
     lastNudgedDomain: null
   };
 
@@ -410,6 +411,109 @@ export async function recordFocusNudgeEvent({ domain = '', action = 'nudge' } = 
   } catch (error) {
     console.debug('[NudgeThrough] Error recording focus nudge event:', error);
     return null;
+  }
+}
+
+/**
+ * Computes progressive cooldown duration for a domain returned to during an active focus block (Milestone 38).
+ * Strike 1: 2m | Strike 2: 5m | Strike 3+: remainder of the focus session.
+ *
+ * @param {number} strikes
+ * @param {number} sessionRemainingMs
+ * @returns {number} Cooldown duration in ms
+ */
+export function computeCooldownDurationMs(strikes = 1, sessionRemainingMs = 25 * 60 * 1000) {
+  const safeRemaining = Math.max(60 * 1000, sessionRemainingMs || 0);
+  if (strikes >= 3) {
+    return safeRemaining;
+  }
+  const desiredMs = strikes === 2 ? (5 * 60 * 1000) : (2 * 60 * 1000);
+  return Math.min(desiredMs, safeRemaining);
+}
+
+/**
+ * Activates or escalates a temporary cooldown lock on a distracting domain for the current focus session (Milestone 38).
+ *
+ * @param {string} domain
+ * @param {number} [nowMs=Date.now()]
+ * @returns {Promise<Object | null>}
+ */
+export async function activateDomainCooldown(domain, nowMs = Date.now()) {
+  try {
+    const domLower = (domain || '').trim().toLowerCase();
+    if (!domLower) return null;
+
+    const result = await chrome.storage.local.get(FOCUS_SESSION_KEY);
+    const session = result[FOCUS_SESSION_KEY];
+    if (!session || session.status !== 'active' || nowMs >= session.endTime) {
+      return null;
+    }
+
+    session.domainCooldowns = session.domainCooldowns || {};
+    const prev = session.domainCooldowns[domLower];
+    const strikes = (prev?.strikes || 0) + 1;
+    const durationMs = computeCooldownDurationMs(strikes, session.endTime - nowMs);
+    const until = Math.min(session.endTime, nowMs + durationMs);
+
+    const cooldownEntry = {
+      until,
+      strikes,
+      lockedUntilSessionEnd: strikes >= 3 || until >= session.endTime,
+      activatedAt: nowMs
+    };
+
+    session.domainCooldowns[domLower] = cooldownEntry;
+    await chrome.storage.local.set({ [FOCUS_SESSION_KEY]: session });
+    console.log(
+      `[NudgeThrough] Cooldown lock activated on "${domLower}" (Strike #${strikes}, ${Math.round((until - nowMs) / 1000)}s)`
+    );
+    return { domain: domLower, ...cooldownEntry };
+  } catch (error) {
+    console.debug('[NudgeThrough] Error activating domain cooldown:', error);
+    return null;
+  }
+}
+
+/**
+ * Checks whether a domain is currently locked by an active session cooldown (Milestone 38).
+ *
+ * @param {Object | null} session
+ * @param {string} domain
+ * @param {number} [nowMs=Date.now()]
+ * @returns {{ until: number, strikes: number, lockedUntilSessionEnd: boolean, remainingSeconds: number } | null}
+ */
+export function getActiveDomainCooldown(session, domain, nowMs = Date.now()) {
+  const domLower = (domain || '').trim().toLowerCase();
+  if (!session || session.status !== 'active' || !domLower || nowMs >= session.endTime) {
+    return null;
+  }
+  const entry = session.domainCooldowns && session.domainCooldowns[domLower];
+  if (!entry || entry.until <= nowMs) {
+    return null;
+  }
+  return {
+    ...entry,
+    remainingSeconds: Math.max(1, Math.ceil((entry.until - nowMs) / 1000))
+  };
+}
+
+/**
+ * Clears an active cooldown for a domain (used when user marks that site On-Task).
+ */
+export async function clearDomainCooldown(domain) {
+  try {
+    const domLower = (domain || '').trim().toLowerCase();
+    if (!domLower) return false;
+    const result = await chrome.storage.local.get(FOCUS_SESSION_KEY);
+    const session = result[FOCUS_SESSION_KEY];
+    if (!session || !session.domainCooldowns || !session.domainCooldowns[domLower]) {
+      return false;
+    }
+    delete session.domainCooldowns[domLower];
+    await chrome.storage.local.set({ [FOCUS_SESSION_KEY]: session });
+    return true;
+  } catch {
+    return false;
   }
 }
 

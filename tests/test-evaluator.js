@@ -27,11 +27,16 @@ const {
   getGoalFeedbackMemory,
   saveGoalFeedback,
   startFocusSession,
+  getActiveFocusSession,
   endFocusSession,
   getLastDebrief,
   clearLastDebrief,
   recordFocusNudgeEvent,
-  computeNudgeEscalationLevel
+  computeNudgeEscalationLevel,
+  computeCooldownDurationMs,
+  activateDomainCooldown,
+  getActiveDomainCooldown,
+  clearDomainCooldown
 } = await import('../background/storage.js');
 
 const {
@@ -514,7 +519,40 @@ async function runTests() {
   assert.strictEqual(await getLastDebrief(), null, 'Dismissing debrief must clear storage');
   console.log('  ✅ Passed!');
 
-  console.log('\n🎉 ALL TESTS (INCLUDING MILESTONE 37 SESSION LIFECYCLE) PASSED SUCCESSFULLY!');
+  // Test 18: Milestone 38 - Dynamic Temporary Site Cooldown Locks
+  console.log('Test 18: Milestone 38 - Progressive cooldown locks (2m -> 5m -> session lock) & On-Task unlock');
+  const cooldownSess = await startFocusSession('Build Chrome extension', 25);
+  const t0 = cooldownSess.startTime + 1000;
+
+  assert.strictEqual(computeCooldownDurationMs(1, 20 * 60 * 1000), 2 * 60 * 1000, 'Strike 1 must lock for 2m');
+  assert.strictEqual(computeCooldownDurationMs(2, 20 * 60 * 1000), 5 * 60 * 1000, 'Strike 2 must lock for 5m');
+  assert.strictEqual(computeCooldownDurationMs(3, 18 * 60 * 1000), 18 * 60 * 1000, 'Strike 3+ must lock for session remainder');
+
+  // Strike 1
+  const cd1 = await activateDomainCooldown('instagram.com', t0);
+  assert.strictEqual(cd1.strikes, 1);
+  assert.strictEqual(cd1.lockedUntilSessionEnd, false);
+
+  let reloadedSess = await getActiveFocusSession();
+  const activeCd1 = getActiveDomainCooldown(reloadedSess, 'instagram.com', t0 + 30000);
+  assert(activeCd1 !== null && activeCd1.remainingSeconds === 90, 'Must report 90s remaining at +30s');
+  assert.strictEqual(getActiveDomainCooldown(reloadedSess, 'instagram.com', t0 + 130000), null, 'Cooldown must expire cleanly after 2m');
+
+  // Strike 2 & Strike 3 escalation
+  await activateDomainCooldown('instagram.com', t0 + 140000);
+  const cd3 = await activateDomainCooldown('instagram.com', t0 + 500000);
+  assert.strictEqual(cd3.strikes, 3);
+  assert.strictEqual(cd3.lockedUntilSessionEnd, true, 'Strike 3 MUST lock until end of focus session');
+
+  // Clearing via On-Task unlocks immediately
+  await clearDomainCooldown('instagram.com');
+  reloadedSess = await getActiveFocusSession();
+  assert.strictEqual(getActiveDomainCooldown(reloadedSess, 'instagram.com', t0 + 505000), null, 'Marking On-Task must unlock domain');
+  await endFocusSession('completed');
+  await clearLastDebrief();
+  console.log('  ✅ Passed!');
+
+  console.log('\n🎉 ALL TESTS (INCLUDING MILESTONE 38 COOLDOWN LOCKS) PASSED SUCCESSFULLY!');
 }
 
 runTests().catch(err => {
