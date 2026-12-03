@@ -340,6 +340,7 @@ export async function startFocusSession(intention, durationMinutes = 25) {
     closedDistractionCount: 0,
     domainNudgeCounts: {},
     domainCooldowns: {},
+    usedNudgeStyles: [],
     lastNudgedDomain: null
   };
 
@@ -384,11 +385,33 @@ export function computeNudgeEscalationLevel(session, domain = '', severity = 'ha
 }
 
 /**
- * Records nudge delivery or tab-closure strikes on the active focus session (Milestone 36).
- * @param {{ domain?: string, action?: 'nudge' | 'closed' }} params
+ * Computes progressive 20-stage strike level for anti-habituation rotation (Milestone 39).
+ * Stage 0: Gentle Check-In | Stages 1-20: Escalating adaptive stages.
+ *
+ * @param {Object | null} session
+ * @param {string} [domain='']
+ * @param {'hard' | 'gentle'} [severity='hard']
+ * @returns {number} Integer 0..20
+ */
+export function computeAdaptiveStrikeStage(session, domain = '', severity = 'hard') {
+  if (severity === 'gentle') return 0;
+  if (!session) return 1;
+
+  const domLower = (domain || '').toLowerCase();
+  const priorNudges = session.nudgeCount || 0;
+  const domainStrikes = (session.domainNudgeCounts && domLower) ? (session.domainNudgeCounts[domLower] || 0) : 0;
+  const priorCloses = session.closedDistractionCount || 0;
+
+  const rawStage = 1 + priorNudges + priorCloses + domainStrikes;
+  return Math.max(1, Math.min(20, rawStage));
+}
+
+/**
+ * Records nudge delivery or tab-closure strikes on the active focus session (Milestones 36 & 39).
+ * @param {{ domain?: string, action?: 'nudge' | 'closed', style?: string }} params
  * @returns {Promise<Object | null>}
  */
-export async function recordFocusNudgeEvent({ domain = '', action = 'nudge' } = {}) {
+export async function recordFocusNudgeEvent({ domain = '', action = 'nudge', style = '' } = {}) {
   try {
     const result = await chrome.storage.local.get(FOCUS_SESSION_KEY);
     const session = result[FOCUS_SESSION_KEY];
@@ -401,6 +424,10 @@ export async function recordFocusNudgeEvent({ domain = '', action = 'nudge' } = 
       if (domLower) {
         session.domainNudgeCounts[domLower] = (session.domainNudgeCounts[domLower] || 0) + 1;
         session.lastNudgedDomain = domLower;
+      }
+      if (style) {
+        const used = Array.isArray(session.usedNudgeStyles) ? session.usedNudgeStyles : [];
+        session.usedNudgeStyles = [...used, style].slice(-20);
       }
     } else if (action === 'closed') {
       session.closedDistractionCount = (session.closedDistractionCount || 0) + 1;

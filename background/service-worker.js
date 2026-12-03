@@ -37,6 +37,7 @@ import {
   saveGoalFeedback,
   recordFocusNudgeEvent,
   computeNudgeEscalationLevel,
+  computeAdaptiveStrikeStage,
   activateDomainCooldown,
   getActiveDomainCooldown,
   clearDomainCooldown
@@ -48,7 +49,8 @@ import {
   isContentAlignedWithGoal,
   extractSubjectKeywords,
   cleanContentTitle,
-  generateEmpatheticNudgeMessage
+  generateEmpatheticNudgeMessage,
+  selectAntiHabituationNudge
 } from '../utils/ai-client.js';
 import { lookupCuratedCategory } from '../utils/categories.js';
 
@@ -308,6 +310,11 @@ export async function evaluateHeartbeat(isManualTrigger = false) {
 
   const remainingMinutes = Math.max(0, Math.round((session.endTime - now) / 60000));
   const elapsedMinutes = Math.round(sessionElapsedMs / 60000);
+  const strikeStage = computeAdaptiveStrikeStage(
+    session,
+    activeDomain || '',
+    isCurrentlyAligned ? 'gentle' : 'hard'
+  );
 
   const payload = {
     sessionId: session.sessionId,
@@ -317,6 +324,8 @@ export async function evaluateHeartbeat(isManualTrigger = false) {
     remainingMinutes,
     timelineWindowMinutes: EVALUATION_INTERVAL_MINUTES,
     timelineChunks,
+    strikeStage,
+    usedNudgeStyles: session.usedNudgeStyles || [],
     isManualTrigger,
     timestamp: now
   };
@@ -409,23 +418,30 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
   const targetDomain = aiDecision.flagged_domain || (activeTab && activeTab.url ? extractDomain(activeTab.url) : '') || '';
   const targetTitle = aiDecision.flagged_title || (activeTab ? activeTab.title : '') || '';
   const escalationLevel = computeNudgeEscalationLevel(session, targetDomain, severity);
+  const strikeStage = computeAdaptiveStrikeStage(session, targetDomain, severity);
+  const remainingMinutes = session ? Math.max(0, Math.round((session.endTime - now) / 60000)) : 0;
+  const domLower = (targetDomain || '').toLowerCase();
 
-  let nudgeMessage = aiDecision.nudge_message || 'Ready to refocus on your goal?';
-  if (escalationLevel >= 2 && session) {
-    const remainingMinutes = Math.max(0, Math.round((session.endTime - now) / 60000));
-    nudgeMessage = generateEmpatheticNudgeMessage({
-      goal: session.intention,
-      cleanTitle: targetTitle,
-      domain: targetDomain,
-      severity,
-      escalationLevel,
-      remainingMinutes
-    });
-  }
+  const deck = selectAntiHabituationNudge({
+    stage: strikeStage,
+    usedStyles: session?.usedNudgeStyles || [],
+    goal: session?.intention || '',
+    cleanTitle: targetTitle,
+    domain: targetDomain,
+    category: aiDecision.flagged_category || '',
+    severity,
+    remainingMinutes,
+    timeLostSeconds: aiDecision.flagged_seconds || 0,
+    domainStrikes: (session?.domainNudgeCounts && domLower) ? (session.domainNudgeCounts[domLower] || 0) : 0,
+    totalClosures: session?.closedDistractionCount || 0,
+    baseMessage: aiDecision.nudge_message || ''
+  });
+
+  const nudgeMessage = deck.message || aiDecision.nudge_message || 'Ready to refocus on your goal?';
 
   let inPageDelivered = false;
 
-  // 1. In-Page Floating Focus Banner / Escalated Focus Shield (Milestones 32 & 36)
+  // 1. In-Page Floating Focus Banner / Reality Mirror / Escalated Focus Shield (Milestones 32, 36, 39)
   if (deliveryMode === 'in_page' || deliveryMode === 'both') {
     try {
       const distractingTabId = getLastDistractingTabId();
@@ -434,52 +450,73 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
       if (isTargetTab && activeTab.id && activeTab.url && !activeTab.url.startsWith('chrome://') && !activeTab.url.startsWith('chrome-extension://')) {
         await chrome.scripting.executeScript({
           target: { tabId: activeTab.id },
-          func: (nudgeMsg, nudgeSeverity, level, flaggedDomain, flaggedTitle) => {
+          func: (nudgeDeck, nudgeSeverity, level, flaggedDomain, flaggedTitle) => {
             const existing = document.getElementById('nudgethrough-floating-nudge');
             if (existing) existing.remove();
 
-            const isGentle = nudgeSeverity === 'gentle' && level === 0;
-            const isShield = level >= 2;
-            const isLockIn = level >= 3;
+            const stage = Number(nudgeDeck?.stage || 0);
+            const visualMode = nudgeDeck?.visualMode || (level >= 2 ? 'shield' : 'top_bar');
+            const frictionMode = nudgeDeck?.frictionMode || (level >= 3 ? 'wait_10s' : 'none');
+            const isGentle = nudgeSeverity === 'gentle' && stage === 0;
+            const isShield = visualMode === 'shield';
+            const isMirrorCard = visualMode === 'mirror_card';
+            const isHighStage = stage >= 11;
+            const isCrimsonTier = stage >= 16;
 
             const borderColor = isGentle
               ? 'rgba(245, 158, 11, 0.45)'
-              : isLockIn
-                ? 'rgba(239, 68, 68, 0.85)'
-                : isShield
-                  ? 'rgba(239, 68, 68, 0.7)'
-                  : 'rgba(239, 68, 68, 0.45)';
+              : isCrimsonTier
+                ? 'rgba(220, 38, 38, 0.92)'
+                : isHighStage
+                  ? 'rgba(239, 68, 68, 0.85)'
+                  : isShield
+                    ? 'rgba(239, 68, 68, 0.7)'
+                    : isMirrorCard
+                      ? 'rgba(245, 158, 11, 0.65)'
+                      : 'rgba(239, 68, 68, 0.45)';
             const glowColor = isGentle
               ? 'rgba(245, 158, 11, 0.22)'
-              : isShield
-                ? 'rgba(239, 68, 68, 0.4)'
-                : 'rgba(239, 68, 68, 0.25)';
-            const badgeBg = isGentle ? 'rgba(245, 158, 11, 0.14)' : 'rgba(239, 68, 68, 0.18)';
-            const badgeBorder = isGentle ? 'rgba(245, 158, 11, 0.35)' : 'rgba(239, 68, 68, 0.45)';
-            const badgeColor = isGentle ? '#fbbf24' : '#fca5a5';
-            const dotColor = isGentle ? '#f59e0b' : '#ef4444';
-
-            const badgeLabel = isGentle
-              ? 'Gentle Check-In'
-              : isLockIn
-                ? 'Lock-In Guard • Strike 3+'
+              : isCrimsonTier
+                ? 'rgba(220, 38, 38, 0.55)'
                 : isShield
-                  ? '2nd Strike • Repeat Drift'
-                  : 'Focus Drift Detected';
+                  ? 'rgba(239, 68, 68, 0.4)'
+                  : isMirrorCard
+                    ? 'rgba(245, 158, 11, 0.28)'
+                    : 'rgba(239, 68, 68, 0.25)';
+            const badgeBg = isGentle
+              ? 'rgba(245, 158, 11, 0.14)'
+              : isMirrorCard
+                ? 'rgba(245, 158, 11, 0.16)'
+                : isCrimsonTier
+                  ? 'rgba(220, 38, 38, 0.26)'
+                  : 'rgba(239, 68, 68, 0.18)';
+            const badgeBorder = isGentle || isMirrorCard
+              ? 'rgba(245, 158, 11, 0.4)'
+              : 'rgba(239, 68, 68, 0.48)';
+            const badgeColor = isGentle || isMirrorCard ? '#fbbf24' : '#fca5a5';
+            const dotColor = isGentle || isMirrorCard ? '#f59e0b' : (isCrimsonTier ? '#dc2626' : '#ef4444');
+
             const actionLabel = isGentle ? 'Refocus & Close Tab' : 'Back to Work & Close Tab';
+            const cardBg = isCrimsonTier ? '#160b0e' : '#0d1117';
+            const backdropBg = isCrimsonTier
+              ? 'rgba(22, 6, 10, 0.92)'
+              : isHighStage
+                ? 'rgba(12, 8, 12, 0.86)'
+                : 'rgba(7, 10, 15, 0.76)';
+            const backdropBlur = isCrimsonTier ? '18px' : (isHighStage ? '14px' : '10px');
 
             const toast = document.createElement('div');
             toast.id = 'nudgethrough-floating-nudge';
 
             if (isShield) {
-              // Level 2 & 3+: Centered Blurred Focus Shield Overlay blocking the feed underneath
+              // Stages 6-20: Centered Blurred Focus Shield Overlay
               toast.innerHTML = `
                 <div style="
                   position: fixed;
                   inset: 0;
                   z-index: 2147483647;
-                  background: rgba(7, 10, 15, ${isLockIn ? '0.84' : '0.72'});
-                  backdrop-filter: blur(${isLockIn ? '14px' : '9px'});
+                  background: ${backdropBg};
+                  backdrop-filter: blur(${backdropBlur});
                   display: flex;
                   align-items: center;
                   justify-content: center;
@@ -498,18 +535,18 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
                   </style>
                   <div style="
                     width: 92%;
-                    max-width: 480px;
-                    background: #0d1117;
+                    max-width: 500px;
+                    background: ${cardBg};
                     border: 1.5px solid ${borderColor};
                     border-radius: 18px;
-                    box-shadow: 0 24px 72px rgba(0,0,0,0.92), 0 0 40px ${glowColor};
+                    box-shadow: 0 24px 72px rgba(0,0,0,0.92), 0 0 44px ${glowColor};
                     padding: 26px 28px;
                     color: #f0f6fc;
                     display: flex;
                     flex-direction: column;
-                    gap: 16px;
+                    gap: 14px;
                   ">
-                    <div style="display: flex; align-items: center; justify-content: space-between;">
+                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px;">
                       <span style="
                         background: ${badgeBg};
                         border: 1px solid ${badgeBorder};
@@ -525,12 +562,67 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
                         gap: 6px;
                       ">
                         <span style="width: 7px; height: 7px; border-radius: 50%; background: ${dotColor}; box-shadow: 0 0 10px ${dotColor}; animation: pulseDot 1.4s infinite;"></span>
-                        ${badgeLabel}
+                        <span id="nudgethrough-toast-badge-text"></span>
                       </span>
                       <span style="font-size: 11px; color: #8b949e; font-weight: 600;">NudgeThrough</span>
                     </div>
 
-                    <div id="nudgethrough-toast-message" style="font-size: 16px; font-weight: 650; color: #f8fafc; line-height: 1.45;"></div>
+                    <div id="nudgethrough-toast-mirror" style="
+                      display: none;
+                      font-size: 11px;
+                      font-weight: 600;
+                      color: #fbbf24;
+                      background: rgba(245, 158, 11, 0.1);
+                      border: 1px solid rgba(245, 158, 11, 0.25);
+                      border-radius: 8px;
+                      padding: 6px 10px;
+                    "></div>
+
+                    <div id="nudgethrough-toast-headline" style="
+                      display: none;
+                      font-size: 18px;
+                      font-weight: 800;
+                      color: #ffffff;
+                      line-height: 1.3;
+                      letter-spacing: -0.2px;
+                    "></div>
+
+                    <div id="nudgethrough-toast-message" style="font-size: 15px; font-weight: 500; color: #e2e8f0; line-height: 1.5;"></div>
+
+                    <div id="nudgethrough-toast-quote" style="
+                      display: none;
+                      font-size: 12px;
+                      font-style: italic;
+                      color: #cbd5e1;
+                      border-left: 2.5px solid #6366f1;
+                      padding: 6px 12px;
+                      background: rgba(99, 102, 241, 0.08);
+                      border-radius: 0 8px 8px 0;
+                    "></div>
+
+                    <div id="nudgethrough-typing-gate" style="
+                      display: none;
+                      flex-direction: column;
+                      gap: 8px;
+                      background: rgba(0, 0, 0, 0.35);
+                      border: 1px solid rgba(239, 68, 68, 0.38);
+                      border-radius: 10px;
+                      padding: 12px;
+                    ">
+                      <label id="nudgethrough-typing-label" for="nudgethrough-typing-input" style="font-size: 12px; color: #fca5a5; font-weight: 600;"></label>
+                      <input id="nudgethrough-typing-input" type="text" autocomplete="off" spellcheck="false" placeholder="back to work" style="
+                        width: 100%;
+                        box-sizing: border-box;
+                        background: rgba(15, 23, 42, 0.9);
+                        border: 1px solid rgba(255, 255, 255, 0.2);
+                        border-radius: 8px;
+                        color: #ffffff;
+                        font-size: 13px;
+                        font-weight: 600;
+                        padding: 9px 12px;
+                        outline: none;
+                      " />
+                    </div>
 
                     <button id="nudgethrough-toast-refocus" style="
                       width: 100%;
@@ -583,8 +675,124 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
                   </div>
                 </div>
               `;
+            } else if (isMirrorCard) {
+              // Stages 3-5: Reality Mirror & Curated Principle Floating Card
+              toast.innerHTML = `
+                <div style="
+                  position: fixed;
+                  top: 24px;
+                  left: 50%;
+                  transform: translateX(-50%);
+                  z-index: 2147483647;
+                  width: 92%;
+                  max-width: 560px;
+                  background: rgba(13, 17, 23, 0.98);
+                  backdrop-filter: blur(16px);
+                  border: 1.5px solid ${borderColor};
+                  border-radius: 16px;
+                  box-shadow: 0 20px 56px rgba(0,0,0,0.88), 0 0 28px ${glowColor};
+                  padding: 18px 22px;
+                  display: flex;
+                  flex-direction: column;
+                  gap: 12px;
+                  color: #f0f6fc;
+                  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+                  animation: nudgeSlideDown 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+                ">
+                  <style>
+                    @keyframes nudgeSlideDown {
+                      from { transform: translate(-50%, -24px); opacity: 0; }
+                      to { transform: translate(-50%, 0); opacity: 1; }
+                    }
+                    @keyframes pulseDot {
+                      0%, 100% { opacity: 1; transform: scale(1); }
+                      50% { opacity: 0.5; transform: scale(0.85); }
+                    }
+                  </style>
+                  <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px;">
+                    <span style="
+                      background: ${badgeBg};
+                      border: 1px solid ${badgeBorder};
+                      color: ${badgeColor};
+                      font-size: 10px;
+                      font-weight: 800;
+                      text-transform: uppercase;
+                      letter-spacing: 0.65px;
+                      padding: 3px 9px;
+                      border-radius: 9999px;
+                      display: inline-flex;
+                      align-items: center;
+                      gap: 5px;
+                    ">
+                      <span style="width: 6px; height: 6px; border-radius: 50%; background: ${dotColor}; box-shadow: 0 0 8px ${dotColor}; animation: pulseDot 1.8s infinite;"></span>
+                      <span id="nudgethrough-toast-badge-text"></span>
+                    </span>
+                    <span id="nudgethrough-toast-mirror" style="display: none; font-size: 11px; color: #fbbf24; font-weight: 600;"></span>
+                  </div>
+
+                  <div id="nudgethrough-toast-headline" style="display: none; font-size: 15px; font-weight: 700; color: #ffffff; line-height: 1.35;"></div>
+                  <div id="nudgethrough-toast-message" style="font-size: 13px; font-weight: 500; color: #e2e8f0; line-height: 1.45;"></div>
+                  <div id="nudgethrough-toast-quote" style="
+                    display: none;
+                    font-size: 12px;
+                    font-style: italic;
+                    color: #cbd5e1;
+                    border-left: 2.5px solid #f59e0b;
+                    padding: 5px 10px;
+                    background: rgba(245, 158, 11, 0.08);
+                    border-radius: 0 6px 6px 0;
+                  "></div>
+
+                  <div style="display: flex; align-items: center; gap: 8px; padding-top: 2px;">
+                    <button id="nudgethrough-toast-refocus" style="
+                      flex: 1.5;
+                      background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
+                      border: none;
+                      border-radius: 8px;
+                      color: #ffffff;
+                      font-size: 12px;
+                      font-weight: 700;
+                      padding: 9px 14px;
+                      cursor: pointer;
+                      white-space: nowrap;
+                      box-shadow: 0 2px 12px rgba(99,102,241,0.45);
+                    ">${actionLabel}</button>
+                    <button id="nudgethrough-toast-ontask" style="
+                      background: rgba(16, 185, 129, 0.14);
+                      border: 1px solid rgba(16, 185, 129, 0.35);
+                      border-radius: 8px;
+                      color: #34d399;
+                      font-size: 12px;
+                      font-weight: 600;
+                      padding: 9px 12px;
+                      cursor: pointer;
+                      white-space: nowrap;
+                    ">On-Task</button>
+                    <button id="nudgethrough-toast-break" style="
+                      background: rgba(255, 255, 255, 0.08);
+                      border: 1px solid rgba(255, 255, 255, 0.14);
+                      border-radius: 8px;
+                      color: #c9d1d9;
+                      font-size: 12px;
+                      font-weight: 500;
+                      padding: 9px 12px;
+                      cursor: pointer;
+                      white-space: nowrap;
+                    ">Take 5m Break</button>
+                    <button id="nudgethrough-toast-dismiss" style="
+                      background: none;
+                      border: none;
+                      color: #8b949e;
+                      font-size: 18px;
+                      cursor: pointer;
+                      padding: 0 6px;
+                      line-height: 1;
+                    ">&times;</button>
+                  </div>
+                </div>
+              `;
             } else {
-              // Level 0 & 1: Sleek Top Floating Bar
+              // Stage 0 & 1-2: Sleek Top Floating Bar
               toast.innerHTML = `
                 <div style="
                   position: fixed;
@@ -634,7 +842,7 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
                         gap: 5px;
                       ">
                         <span style="width: 6px; height: 6px; border-radius: 50%; background: ${dotColor}; box-shadow: 0 0 8px ${dotColor}; animation: pulseDot 2s infinite;"></span>
-                        ${badgeLabel}
+                        <span id="nudgethrough-toast-badge-text"></span>
                       </span>
                       <span style="font-size: 11px; color: #8b949e; font-weight: 500;">NudgeThrough</span>
                     </div>
@@ -690,10 +898,29 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
               `;
             }
 
-            // Securely set message via textContent to prevent XSS (GitHub Issue #3)
+            // Securely populate all dynamic copy via textContent to prevent XSS (GitHub Issue #3)
+            const badgeTextEl = toast.querySelector('#nudgethrough-toast-badge-text');
+            if (badgeTextEl) {
+              badgeTextEl.textContent = nudgeDeck?.badgeLabel || (isGentle ? 'Gentle Check-In' : 'Focus Drift Detected');
+            }
             const msgEl = toast.querySelector('#nudgethrough-toast-message');
             if (msgEl) {
-              msgEl.textContent = nudgeMsg;
+              msgEl.textContent = nudgeDeck?.message || '';
+            }
+            const headlineEl = toast.querySelector('#nudgethrough-toast-headline');
+            if (headlineEl && nudgeDeck?.headline) {
+              headlineEl.textContent = nudgeDeck.headline;
+              headlineEl.style.display = 'block';
+            }
+            const mirrorEl = toast.querySelector('#nudgethrough-toast-mirror');
+            if (mirrorEl && nudgeDeck?.mirrorStat) {
+              mirrorEl.textContent = nudgeDeck.mirrorStat;
+              mirrorEl.style.display = 'block';
+            }
+            const quoteEl = toast.querySelector('#nudgethrough-toast-quote');
+            if (quoteEl && nudgeDeck?.quoteText) {
+              quoteEl.textContent = nudgeDeck.quoteText;
+              quoteEl.style.display = 'block';
             }
 
             document.body.appendChild(toast);
@@ -724,33 +951,55 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
               toast.remove();
             });
 
-            // Level 3+: 5-second deliberate unlock friction on Break / Dismiss (Back to Work stays instant)
-            if (isLockIn && dismissBtn && breakBtn) {
-              let secsLeft = 5;
+            const setButtonsLocked = (locked, lockDismissText, lockBreakText, origBreakText) => {
+              [breakBtn, dismissBtn].forEach(btn => {
+                if (!btn) return;
+                btn.disabled = locked;
+                btn.style.opacity = locked ? '0.45' : '1';
+                btn.style.cursor = locked ? 'not-allowed' : 'pointer';
+              });
+              if (dismissBtn) dismissBtn.textContent = locked ? lockDismissText : 'Dismiss';
+              if (breakBtn) breakBtn.textContent = locked ? lockBreakText : origBreakText;
+            };
+
+            if ((frictionMode === 'confirm_check' || frictionMode === 'wait_10s') && dismissBtn && breakBtn) {
+              let secsLeft = frictionMode === 'wait_10s' ? 10 : 4;
               const origBreak = breakBtn.textContent;
-              const applyLockState = (locked, sec) => {
-                [breakBtn, dismissBtn].forEach(btn => {
-                  btn.disabled = locked;
-                  btn.style.opacity = locked ? '0.45' : '1';
-                  btn.style.cursor = locked ? 'not-allowed' : 'pointer';
-                });
-                dismissBtn.textContent = locked ? `Dismiss (${sec}s)` : 'Dismiss';
-                breakBtn.textContent = locked ? `Break (${sec}s)` : origBreak;
-              };
-              applyLockState(true, secsLeft);
+              setButtonsLocked(true, `Dismiss (${secsLeft}s)`, `Break (${secsLeft}s)`, origBreak);
               const timer = setInterval(() => {
                 secsLeft -= 1;
                 if (secsLeft <= 0) {
                   clearInterval(timer);
-                  applyLockState(false, 0);
+                  setButtonsLocked(false, 'Dismiss', origBreak, origBreak);
                 } else {
-                  applyLockState(true, secsLeft);
+                  setButtonsLocked(true, `Dismiss (${secsLeft}s)`, `Break (${secsLeft}s)`, origBreak);
                 }
               }, 1000);
+            } else if (frictionMode === 'typing_gate' && dismissBtn && breakBtn) {
+              const gateBox = document.getElementById('nudgethrough-typing-gate');
+              const gateLabel = document.getElementById('nudgethrough-typing-label');
+              const gateInput = document.getElementById('nudgethrough-typing-input');
+              const requiredPhrase = String(nudgeDeck?.typingPhrase || 'back to work').trim().toLowerCase();
+              const origBreak = breakBtn.textContent;
+
+              if (gateBox && gateLabel && gateInput) {
+                gateBox.style.display = 'flex';
+                gateLabel.textContent = `Type "${requiredPhrase}" to unlock Dismiss / Break (or close tab above):`;
+                setButtonsLocked(true, 'Locked', 'Locked', origBreak);
+
+                gateInput.addEventListener('input', () => {
+                  const typed = String(gateInput.value || '').trim().toLowerCase();
+                  const unlocked = typed === requiredPhrase;
+                  setButtonsLocked(!unlocked, 'Locked', 'Locked', origBreak);
+                  gateInput.style.borderColor = unlocked
+                    ? 'rgba(16, 185, 129, 0.7)'
+                    : 'rgba(255, 255, 255, 0.2)';
+                });
+              }
             }
 
-            // Only auto-dismiss Level 0/1 top bars; Level 2/3 shields wait for user action
-            if (!isShield) {
+            // Auto-dismiss only for sleek top bars (Stages 0-2); Reality Mirror cards and Shields await action
+            if (visualMode === 'top_bar') {
               setTimeout(() => {
                 if (document.getElementById('nudgethrough-floating-nudge')) {
                   toast.remove();
@@ -758,18 +1007,18 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
               }, 40000);
             }
           },
-          args: [nudgeMessage, severity, escalationLevel, targetDomain, targetTitle]
+          args: [deck, severity, escalationLevel, targetDomain, targetTitle]
         });
         inPageDelivered = true;
-        console.log(`[NudgeThrough] 🎯 In-Page Focus Alert (Level ${escalationLevel}) delivered onto Tab ID: ${activeTab.id}`);
+        console.log(`[NudgeThrough] 🎯 In-Page Focus Alert (Stage ${deck.stage}/20 • ${deck.styleId}) delivered onto Tab ID: ${activeTab.id}`);
       }
     } catch (injectErr) {
       console.debug('[NudgeThrough] In-tab nudge injection notice:', injectErr.message);
     }
   }
 
-  // Record strike immediately once delivered (either in-page or desktop)
-  await recordFocusNudgeEvent({ domain: targetDomain, action: 'nudge' });
+  // Record strike and anti-habituation style immediately once delivered (in-page or desktop)
+  await recordFocusNudgeEvent({ domain: targetDomain, action: 'nudge', style: deck.styleId });
 
   // 2. Deliver Desktop Notification if mode is 'desktop', 'both', or as fallback if in-page injection failed
   const needsDesktop = deliveryMode === 'desktop' || deliveryMode === 'both' || !inPageDelivered;
@@ -777,10 +1026,10 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
     return inPageDelivered;
   }
 
-  const notifTitle = escalationLevel >= 3
-    ? 'Lock-In Guard • NudgeThrough'
-    : escalationLevel === 2
-      ? '2nd Strike • NudgeThrough'
+  const notifTitle = deck.stage >= 16
+    ? `Stage ${deck.stage}/20 Guard • NudgeThrough`
+    : deck.stage >= 6
+      ? `Stage ${deck.stage}/20 Shield • NudgeThrough`
       : 'NudgeThrough • Focus Coach';
 
   const notifId = `${NOTIF_ID_PREFIX}${now}`;

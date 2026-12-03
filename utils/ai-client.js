@@ -130,6 +130,9 @@ function buildEvaluationPrompt(payload) {
   const feedbackSection = Array.isArray(payload.feedbackExamples) && payload.feedbackExamples.length > 0
     ? `\nUser's Past Feedback Corrections (respect for matching goal contexts only):\n${payload.feedbackExamples.map(ex => `- ${ex}`).join('\n')}\n`
     : '';
+  const escalationSection = payload.strikeStage >= 2
+    ? `\nEscalation Context: Strike Stage ${payload.strikeStage}/20 (already nudged earlier in this session). Avoid repeating previous tones (${(payload.usedNudgeStyles || []).join(', ') || 'none'}). Be sharper and more direct.\n`
+    : '';
 
   return `You are NudgeThrough, a context-aware, empathetic AI Focus Coach.
 Evaluate whether the user's browsing activity over their active focus session aligns with their stated goal.
@@ -137,7 +140,7 @@ Evaluate whether the user's browsing activity over their active focus session al
 User Goal: "${payload.intention}"
 Time Remaining: ${payload.remainingMinutes} minutes (out of ${payload.targetDurationMinutes}m total)
 Recent Timeline Chunks (with page/video titles):
-${JSON.stringify(payload.timelineChunks, null, 2)}${feedbackSection}
+${JSON.stringify(payload.timelineChunks, null, 2)}${feedbackSection}${escalationSection}
 
 Instructions:
 1. Understand the user's deeper intent across domains and titles:
@@ -522,6 +525,240 @@ export function generateEmpatheticNudgeMessage({
 
   // 5. General Detours
   return `Quick check-in: ready to refocus on "${goalDisplay}"?`;
+}
+
+const CURATED_FOCUS_PRINCIPLES = [
+  'You don\'t need more time—you need fewer tabs stealing your attention.',
+  'How you spend the next 5 minutes is how you build your day.',
+  'Distraction is a reflex. Refocusing right now rewires it.',
+  'What looks urgent on a feed will never build what matters to you.',
+  'Amateurs wait for motivation; builders close the detour tab and begin.',
+  'Protecting a 5-minute promise to yourself builds unstoppable self-trust.',
+  'Half-focus gets half-results. Give this block 100% of your mind.',
+  'You are always one closed tab away from momentum.'
+];
+
+/**
+ * Selects a non-repeating visual + psychological nudge style across Stages 0..20 (Milestone 39).
+ * Rotates formats (mirror stats, builder quotes, breath resets, 10s wait, typing lock)
+ * so the user never habituates to static pop-ups.
+ *
+ * @param {Object} params
+ * @returns {{
+ *   stage: number,
+ *   styleId: string,
+ *   badgeLabel: string,
+ *   headline: string,
+ *   message: string,
+ *   quoteText: string,
+ *   mirrorStat: string,
+ *   frictionMode: 'none' | 'confirm_check' | 'wait_10s' | 'typing_gate',
+ *   typingPhrase: string,
+ *   visualMode: 'top_bar' | 'mirror_card' | 'shield'
+ * }}
+ */
+export function selectAntiHabituationNudge({
+  stage = 1,
+  usedStyles = [],
+  goal = '',
+  cleanTitle = '',
+  domain = '',
+  category = '',
+  severity = 'hard',
+  remainingMinutes = 0,
+  timeLostSeconds = 0,
+  domainStrikes = 0,
+  totalClosures = 0,
+  baseMessage = ''
+}) {
+  const goalDisplay = cleanGoalForCopy(goal);
+  const siteLabel = domain || 'this detour';
+  const timeLeftNote = remainingMinutes > 0 ? `${remainingMinutes}m left` : 'block ending soon';
+  const lostLabel = formatDurationHelper(Math.max(15, timeLostSeconds || 0));
+  const recentUsed = new Set(Array.isArray(usedStyles) ? usedStyles.slice(-2) : []);
+
+  const pickNonRepeating = (candidates) => {
+    const fresh = candidates.filter(c => !recentUsed.has(c.styleId));
+    const pool = fresh.length > 0 ? fresh : candidates;
+    // Rotate deterministically using stage + strikes so progression feels distinct
+    const idx = Math.abs((stage || 0) + (domainStrikes || 0) + (totalClosures || 0)) % pool.length;
+    return pool[idx];
+  };
+
+  if (severity === 'gentle' || stage === 0) {
+    return {
+      stage: 0,
+      styleId: 'gentle_checkin',
+      badgeLabel: 'Gentle Check-In',
+      headline: '',
+      message: baseMessage || generateEmpatheticNudgeMessage({ goal, cleanTitle, domain, category, severity: 'gentle', remainingMinutes }),
+      quoteText: '',
+      mirrorStat: '',
+      frictionMode: 'none',
+      typingPhrase: '',
+      visualMode: 'top_bar'
+    };
+  }
+
+  // Tier A: Stages 1–2 (Awareness & Time Framing)
+  if (stage <= 2) {
+    const picked = pickNonRepeating([
+      {
+        styleId: 'light_detour',
+        badgeLabel: 'Focus Drift Detected',
+        message: baseMessage || generateEmpatheticNudgeMessage({ goal, cleanTitle, domain, category, severity: 'hard', escalationLevel: 1, remainingMinutes })
+      },
+      {
+        styleId: 'time_urgency',
+        badgeLabel: `Focus Check • ${timeLeftNote}`,
+        message: `You set aside this block for "${goalDisplay}" (${timeLeftNote}). Ready to jump back in?`
+      }
+    ]);
+    return {
+      stage,
+      ...picked,
+      headline: '',
+      quoteText: '',
+      mirrorStat: '',
+      frictionMode: 'none',
+      typingPhrase: '',
+      visualMode: 'top_bar'
+    };
+  }
+
+  // Tier B: Stages 3–5 (Reality Mirror & Sharp Builder Quotes)
+  if (stage <= 5) {
+    const quoteIdx = Math.abs(stage + domainStrikes) % CURATED_FOCUS_PRINCIPLES.length;
+    const picked = pickNonRepeating([
+      {
+        styleId: 'reality_mirror',
+        badgeLabel: `Stage ${stage}/20 • Reality Check`,
+        headline: `Back on ${siteLabel} again`,
+        mirrorStat: `Return #${Math.max(2, domainStrikes + 1)} • ${lostLabel} spent off-task (${timeLeftNote})`,
+        quoteText: '',
+        message: `You pulled away before, then bounced right back. Reclaim this block for "${goalDisplay}".`
+      },
+      {
+        styleId: 'maker_quote',
+        badgeLabel: `Stage ${stage}/20 • Refocus`,
+        headline: `Don't trade your block for a feed`,
+        mirrorStat: `${timeLeftNote} on "${goalDisplay}"`,
+        quoteText: CURATED_FOCUS_PRINCIPLES[quoteIdx],
+        message: `Close ${siteLabel} now and put the next few minutes back into "${goalDisplay}".`
+      },
+      {
+        styleId: 'opportunity_cost',
+        badgeLabel: `Stage ${stage}/20 • Pattern Break`,
+        headline: `Break the loop on ${siteLabel}`,
+        mirrorStat: `${totalClosures} tab closes this session • ${lostLabel} drifted`,
+        quoteText: '',
+        message: `One click moves you back to "${goalDisplay}". Don't let muscle memory run this block.`
+      }
+    ]);
+    return {
+      stage,
+      ...picked,
+      frictionMode: 'none',
+      typingPhrase: '',
+      visualMode: 'mirror_card'
+    };
+  }
+
+  // Tier C: Stages 6–10 (Centered Blurred Focus Shield + Pattern Interrupt Check)
+  if (stage <= 10) {
+    const quoteIdx = Math.abs(stage + 3) % CURATED_FOCUS_PRINCIPLES.length;
+    const picked = pickNonRepeating([
+      {
+        styleId: 'future_self',
+        badgeLabel: `Stage ${stage}/20 • Focus Shield`,
+        headline: `Check in with yourself`,
+        mirrorStat: `${lostLabel} off-task • Return #${Math.max(2, domainStrikes + 1)} to ${siteLabel}`,
+        quoteText: '',
+        message: `10 minutes from now, will finishing "${goalDisplay}" feel better than scrolling ${siteLabel}?`
+      },
+      {
+        styleId: 'breath_reset',
+        badgeLabel: `Stage ${stage}/20 • Urge Reset`,
+        headline: `Pause the impulse`,
+        mirrorStat: `Closed ${totalClosures}x earlier • ${timeLeftNote}`,
+        quoteText: CURATED_FOCUS_PRINCIPLES[quoteIdx],
+        message: `Take one slow breath, let the itch pass, and step straight back into "${goalDisplay}".`
+      },
+      {
+        styleId: 'micro_step',
+        badgeLabel: `Stage ${stage}/20 • 2-Minute Rule`,
+        headline: `Commit to just 2 focused minutes`,
+        mirrorStat: `Repeat visit to ${siteLabel}`,
+        quoteText: '',
+        message: `Close ${siteLabel} and work on "${goalDisplay}" for 120 seconds—momentum does the rest.`
+      }
+    ]);
+    return {
+      stage,
+      ...picked,
+      frictionMode: 'confirm_check',
+      typingPhrase: '',
+      visualMode: 'shield'
+    };
+  }
+
+  // Tier D: Stages 11–15 (Strict Shield + 10-Second Wait Gate)
+  if (stage <= 15) {
+    const picked = pickNonRepeating([
+      {
+        styleId: 'friction_wait',
+        badgeLabel: `Stage ${stage}/20 • High-Friction Lock`,
+        headline: `Autopilot Blocked`,
+        mirrorStat: `Stage ${stage} Escalation • ${lostLabel} drifted on ${siteLabel}`,
+        quoteText: CURATED_FOCUS_PRINCIPLES[stage % CURATED_FOCUS_PRINCIPLES.length],
+        message: `Your focus guard is holding ${siteLabel} back. Close it immediately—or wait 10s to override.`
+      },
+      {
+        styleId: 'promise_check',
+        badgeLabel: `Stage ${stage}/20 • Commitment Guard`,
+        headline: `Protect your block`,
+        mirrorStat: `${timeLeftNote} left for "${goalDisplay}"`,
+        quoteText: '',
+        message: `You chose this focus session on purpose. Don't let a habit loop steal the finish.`
+      }
+    ]);
+    return {
+      stage,
+      ...picked,
+      frictionMode: 'wait_10s',
+      typingPhrase: '',
+      visualMode: 'shield'
+    };
+  }
+
+  // Tier E: Stages 16–20 (Maximum Lock-In + Intentional Typing Gate)
+  const typingPhrase = 'back to work';
+  const picked = pickNonRepeating([
+    {
+      styleId: 'typing_lock',
+      badgeLabel: `Stage ${stage}/20 • Strict Typing Lock`,
+      headline: `Intentional Override Required`,
+      mirrorStat: `${lostLabel} lost • ${domainStrikes + 1} strikes on ${siteLabel}`,
+      quoteText: '',
+      message: `Mindless clicks won't dismiss this shield. Close ${siteLabel} now, or type "${typingPhrase}" to override.`
+    },
+    {
+      styleId: 'deep_guard',
+      badgeLabel: `Stage ${stage}/20 • Lock-In Guard`,
+      headline: `No More Habit Reopens`,
+      mirrorStat: `${timeLeftNote} remaining • "${goalDisplay}"`,
+      quoteText: 'Discipline is closing the tab the moment you catch yourself drifting.',
+      message: `Take back your focus on "${goalDisplay}" right now, or type "${typingPhrase}" below.`
+    }
+  ]);
+
+  return {
+    stage,
+    ...picked,
+    frictionMode: 'typing_gate',
+    typingPhrase,
+    visualMode: 'shield'
+  };
 }
 
 /**
@@ -920,6 +1157,7 @@ export async function evaluateWithLocalSemantic(payload) {
       nudge_warranted: true,
       flagged_domain: culprit.domain,
       flagged_title: sanitizedTitle,
+      flagged_seconds: culprit.seconds,
       reasoning: `Goal is "${payload.intention}", but spent ${formatDurationHelper(culprit.seconds)} on ${categoryLabel}${targetLabel}.`,
       nudge_message: generateEmpatheticNudgeMessage({
         goal: payload.intention,
@@ -947,6 +1185,7 @@ export async function evaluateWithLocalSemantic(payload) {
       nudge_warranted: true,
       flagged_domain: culprit.domain,
       flagged_title: sanitizedTitle,
+      flagged_seconds: culprit.seconds,
       reasoning: `Slow tangent reading in [${culprit.category}] ${targetLabel} for ${formatDurationHelper(culprit.seconds)}.`,
       nudge_message: generateEmpatheticNudgeMessage({
         goal: payload.intention,

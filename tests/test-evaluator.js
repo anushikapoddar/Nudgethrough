@@ -33,6 +33,7 @@ const {
   clearLastDebrief,
   recordFocusNudgeEvent,
   computeNudgeEscalationLevel,
+  computeAdaptiveStrikeStage,
   computeCooldownDurationMs,
   activateDomainCooldown,
   getActiveDomainCooldown,
@@ -48,6 +49,7 @@ const {
   cleanContentTitle,
   cleanGoalForCopy,
   generateEmpatheticNudgeMessage,
+  selectAntiHabituationNudge,
   sanitizeCloudPayload,
   matchesGoalScopedFeedback,
   formatFeedbackExamplesForPrompt
@@ -552,7 +554,68 @@ async function runTests() {
   await clearLastDebrief();
   console.log('  ✅ Passed!');
 
-  console.log('\n🎉 ALL TESTS (INCLUDING MILESTONE 38 COOLDOWN LOCKS) PASSED SUCCESSFULLY!');
+  // Test 19: Milestone 39 Adaptive 20-Stage Anti-Habituation Deck & Non-Repeating Styles
+  console.log('\nTest 19: Adaptive 20-Stage Anti-Habituation Deck & History');
+  await startFocusSession('reach out to founders', 30);
+  let adaptiveSess = await getActiveFocusSession();
+  assert.deepStrictEqual(adaptiveSess.usedNudgeStyles, [], 'Session starts with empty usedNudgeStyles');
+  assert.strictEqual(computeAdaptiveStrikeStage(adaptiveSess, 'reddit.com', 'gentle'), 0, 'Gentle drift maps to stage 0');
+  assert.strictEqual(computeAdaptiveStrikeStage(adaptiveSess, 'reddit.com', 'hard'), 1, 'First hard drift maps to stage 1');
+
+  // Walk through style history and ensure consecutive picks never repeat within tier
+  const firstStage4 = selectAntiHabituationNudge({
+    stage: 4,
+    usedStyles: [],
+    goal: 'reach out to founders',
+    domain: 'reddit.com',
+    remainingMinutes: 22,
+    timeLostSeconds: 185,
+    domainStrikes: 2
+  });
+  assert.strictEqual(firstStage4.visualMode, 'mirror_card', 'Stages 3-5 must use Reality Mirror card');
+  assert.strictEqual(firstStage4.frictionMode, 'none');
+  assert(firstStage4.mirrorStat && firstStage4.mirrorStat.length > 0, 'Stage 4 should populate Reality Mirror telemetry');
+  assert(firstStage4.headline && firstStage4.headline.includes('reddit.com'), 'Stage 4 headline should name the distracting domain');
+
+  const secondStage4 = selectAntiHabituationNudge({
+    stage: 4,
+    usedStyles: [firstStage4.styleId],
+    goal: 'reach out to founders',
+    domain: 'reddit.com',
+    remainingMinutes: 20,
+    timeLostSeconds: 240,
+    domainStrikes: 3
+  });
+  assert.notStrictEqual(secondStage4.styleId, firstStage4.styleId, 'Anti-habituation deck must rotate away from recently used styleId');
+
+  // Verify Stage 8 (Pattern Interrupt Shield), Stage 13 (10s Wait), Stage 18 (Typing Gate)
+  const stage8 = selectAntiHabituationNudge({ stage: 8, usedStyles: [], goal: 'ship API', domain: 'x.com', remainingMinutes: 15 });
+  assert.strictEqual(stage8.visualMode, 'shield');
+  assert.strictEqual(stage8.frictionMode, 'confirm_check');
+
+  const stage13 = selectAntiHabituationNudge({ stage: 13, usedStyles: [], goal: 'ship API', domain: 'x.com', remainingMinutes: 12 });
+  assert.strictEqual(stage13.visualMode, 'shield');
+  assert.strictEqual(stage13.frictionMode, 'wait_10s');
+
+  const stage18 = selectAntiHabituationNudge({ stage: 18, usedStyles: [], goal: 'ship API', domain: 'x.com', remainingMinutes: 8, totalClosures: 4 });
+  assert.strictEqual(stage18.visualMode, 'shield');
+  assert.strictEqual(stage18.frictionMode, 'typing_gate');
+  assert.strictEqual(stage18.typingPhrase, 'back to work');
+
+  // Persist style into session history via recordFocusNudgeEvent
+  await recordFocusNudgeEvent({ domain: 'reddit.com', action: 'nudge', style: firstStage4.styleId });
+  await recordFocusNudgeEvent({ domain: 'reddit.com', action: 'closed' });
+  await recordFocusNudgeEvent({ domain: 'reddit.com', action: 'nudge', style: secondStage4.styleId });
+  adaptiveSess = await getActiveFocusSession();
+  assert(adaptiveSess.usedNudgeStyles.includes(firstStage4.styleId), 'First style recorded in session');
+  assert(adaptiveSess.usedNudgeStyles.includes(secondStage4.styleId), 'Second style recorded in session');
+  assert(computeAdaptiveStrikeStage(adaptiveSess, 'reddit.com', 'hard') > 1, 'Strikes + closures advance adaptive strike stage');
+
+  await endFocusSession('completed');
+  await clearLastDebrief();
+  console.log('  ✅ Passed!');
+
+  console.log('\n🎉 ALL TESTS (INCLUDING MILESTONE 39 ANTI-HABITUATION ENGINE) PASSED SUCCESSFULLY!');
 }
 
 runTests().catch(err => {
