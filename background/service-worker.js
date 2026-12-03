@@ -32,9 +32,18 @@ import {
   clearAIConfig,
   getSiteCategory,
   getNudgeDeliveryMode,
-  setNudgeDeliveryMode
+  setNudgeDeliveryMode,
+  getGoalFeedbackMemory,
+  saveGoalFeedback
 } from './storage.js';
-import { testAIConnection, evaluateTimelineSession, resolveAlignedCategories, isContentAlignedWithGoal } from '../utils/ai-client.js';
+import {
+  testAIConnection,
+  evaluateTimelineSession,
+  resolveAlignedCategories,
+  isContentAlignedWithGoal,
+  extractSubjectKeywords,
+  cleanContentTitle
+} from '../utils/ai-client.js';
 import { lookupCuratedCategory } from '../utils/categories.js';
 
 console.log('[NudgeThrough] Background service worker initialized with Timeline & Focus Engine (V1).');
@@ -216,7 +225,19 @@ export async function evaluateHeartbeat(isManualTrigger = false) {
       currentCategory = lookupCuratedCategory(activeDomain) || 'Other';
     }
 
-    const alignment = isContentAlignedWithGoal(activeTitle, activeDomain, currentCategory, session.intention, activeTab?.url || '');
+    let feedbackMemory = [];
+    try {
+      feedbackMemory = await getGoalFeedbackMemory();
+    } catch {}
+
+    const alignment = isContentAlignedWithGoal(
+      activeTitle,
+      activeDomain,
+      currentCategory,
+      session.intention,
+      activeTab?.url || '',
+      { feedbackMemory, sessionId: session.sessionId }
+    );
     isCurrentlyAligned = alignment.aligned;
 
     if (!alignment.aligned) {
@@ -346,9 +367,12 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
       // Security & accuracy: Only inject into the tab if it matches the distracting tab
       const isTargetTab = activeTab && (activeTab.id === distractingTabId || !distractingTabId);
       if (isTargetTab && activeTab.id && activeTab.url && !activeTab.url.startsWith('chrome://') && !activeTab.url.startsWith('chrome-extension://')) {
+        const targetDomain = aiDecision.flagged_domain || extractDomain(activeTab.url) || '';
+        const targetTitle = aiDecision.flagged_title || activeTab.title || '';
+
         await chrome.scripting.executeScript({
           target: { tabId: activeTab.id },
-          func: (nudgeMsg, nudgeSeverity) => {
+          func: (nudgeMsg, nudgeSeverity, flaggedDomain, flaggedTitle) => {
             const existing = document.getElementById('nudgethrough-floating-nudge');
             if (existing) existing.remove();
 
@@ -383,7 +407,7 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
                 color: #f0f6fc;
                 font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
                 font-size: 13px;
-                max-width: 680px;
+                max-width: 780px;
                 animation: nudgeSlideDown 0.3s cubic-bezier(0.16, 1, 0.3, 1);
               ">
                 <style>
@@ -433,12 +457,24 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
                     color: #ffffff;
                     font-size: 12px;
                     font-weight: 600;
-                    padding: 8px 16px;
+                    padding: 8px 14px;
                     cursor: pointer;
                     white-space: nowrap;
                     box-shadow: 0 2px 10px rgba(99,102,241,0.45);
                     transition: transform 0.15s ease;
                   ">${actionLabel}</button>
+                  <button id="nudgethrough-toast-ontask" style="
+                    background: rgba(16, 185, 129, 0.14);
+                    border: 1px solid rgba(16, 185, 129, 0.35);
+                    border-radius: 8px;
+                    color: #34d399;
+                    font-size: 12px;
+                    font-weight: 600;
+                    padding: 8px 12px;
+                    cursor: pointer;
+                    white-space: nowrap;
+                    transition: background 0.15s ease;
+                  " title="Teach NudgeThrough this site supports your current goal">On-Task</button>
                   <button id="nudgethrough-toast-break" style="
                     background: rgba(255, 255, 255, 0.08);
                     border: 1px solid rgba(255, 255, 255, 0.14);
@@ -479,6 +515,14 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
               chrome.runtime.sendMessage({ type: 'NUDGE_ACTION_BACK_TO_WORK' });
               toast.remove();
             });
+            document.getElementById('nudgethrough-toast-ontask')?.addEventListener('click', () => {
+              chrome.runtime.sendMessage({
+                type: 'NUDGE_ACTION_MARK_ON_TASK',
+                domain: flaggedDomain,
+                title: flaggedTitle
+              });
+              toast.remove();
+            });
             document.getElementById('nudgethrough-toast-break')?.addEventListener('click', () => {
               chrome.runtime.sendMessage({ type: 'NUDGE_ACTION_TAKE_BREAK' });
               toast.remove();
@@ -494,7 +538,7 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
               }
             }, 40000);
           },
-          args: [aiDecision.nudge_message || 'Ready to refocus on your goal?', severity]
+          args: [aiDecision.nudge_message || 'Ready to refocus on your goal?', severity, targetDomain, targetTitle]
         });
         inPageDelivered = true;
         console.log(`[NudgeThrough] 🎯 In-Page Focus Banner delivered onto Tab ID: ${activeTab.id}`);
@@ -884,6 +928,44 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message.type === 'NUDGE_ACTION_MARK_ON_TASK') {
+    (async () => {
+      try {
+        const session = await getActiveFocusSession();
+        let domain = (message.domain || '').toLowerCase();
+        let title = message.title || '';
+        const senderTab = sender && sender.tab ? sender.tab : null;
+
+        if (!domain && senderTab && senderTab.url) {
+          domain = extractDomain(senderTab.url) || '';
+          title = title || senderTab.title || '';
+        }
+
+        if (session && domain) {
+          await saveGoalFeedback({
+            domain,
+            titleSnippet: cleanContentTitle(title, domain),
+            goalText: session.intention,
+            goalKeywords: extractSubjectKeywords(session.intention),
+            sessionId: session.sessionId
+          });
+          console.log(`[NudgeThrough] Learned goal-scoped exception: "${domain}" is ON-TASK for "${session.intention}"`);
+        }
+
+        if (senderTab && senderTab.id) {
+          setLastWorkTabId(senderTab.id);
+        }
+        setLastDistractingTabId(null);
+        await chrome.alarms.clear(REACTIVE_DRIFT_ALARM_NAME);
+        sendResponse({ success: true });
+      } catch (err) {
+        console.error('[NudgeThrough] Error saving On-Task feedback:', err);
+        sendResponse({ success: false, error: err.message });
+      }
+    })();
+    return true;
+  }
+
   if (message.type === 'NUDGE_ACTION_TAKE_BREAK') {
     (async () => {
       try {
@@ -1091,7 +1173,19 @@ async function handleTab(tab) {
     }
 
     if (activeSession && activeSession.status === 'active') {
-      const alignment = isContentAlignedWithGoal(tab?.title || '', domain, currentCategory, activeSession.intention, tab?.url || '');
+      let feedbackMemory = [];
+      try {
+        feedbackMemory = await getGoalFeedbackMemory();
+      } catch {}
+
+      const alignment = isContentAlignedWithGoal(
+        tab?.title || '',
+        domain,
+        currentCategory,
+        activeSession.intention,
+        tab?.url || '',
+        { feedbackMemory, sessionId: activeSession.sessionId }
+      );
       isDistraction = !alignment.aligned;
       driftType = alignment.driftType || null;
     } else {

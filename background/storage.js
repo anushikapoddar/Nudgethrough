@@ -681,6 +681,71 @@ export async function setNudgeDeliveryMode(mode) {
   }
 }
 
+export const GOAL_FEEDBACK_MEMORY_KEY = 'goal_feedback_memory';
+const MAX_GOAL_FEEDBACK_ENTRIES = 100;
+
+/**
+ * Retrieves goal-scoped user feedback entries (Milestone 35).
+ * @returns {Promise<Array<{ domain: string, titleSnippet: string, goalText: string, goalKeywords: string[], sessionId?: string, verdict: 'aligned', timestamp: number }>>}
+ */
+export async function getGoalFeedbackMemory() {
+  try {
+    const result = await chrome.storage.local.get(GOAL_FEEDBACK_MEMORY_KEY);
+    return Array.isArray(result[GOAL_FEEDBACK_MEMORY_KEY]) ? result[GOAL_FEEDBACK_MEMORY_KEY] : [];
+  } catch (error) {
+    console.error('[NudgeThrough] Error loading goal feedback memory:', error);
+    return [];
+  }
+}
+
+/**
+ * Saves a goal-scoped "On-Task" correction so future similar goals and LLM prompts adapt without
+ * globally whitelisting distraction sites across unrelated sessions (Milestone 35).
+ *
+ * @param {Object} entry
+ * @param {string} entry.domain
+ * @param {string} [entry.titleSnippet]
+ * @param {string} [entry.goalText]
+ * @param {string[]} [entry.goalKeywords]
+ * @param {string} [entry.sessionId]
+ * @returns {Promise<boolean>}
+ */
+export async function saveGoalFeedback(entry) {
+  try {
+    const domain = (entry?.domain || '').trim().toLowerCase();
+    if (!domain) return false;
+
+    const goalKeywords = Array.isArray(entry.goalKeywords)
+      ? [...new Set(entry.goalKeywords.map(k => String(k).toLowerCase()).filter(Boolean))]
+      : [];
+    const signature = `${domain}::${[...goalKeywords].sort().join(',')}`;
+
+    const existing = await getGoalFeedbackMemory();
+    const filtered = existing.filter(item => {
+      const itemSig = `${item.domain}::${[...(item.goalKeywords || [])].sort().join(',')}`;
+      return itemSig !== signature;
+    });
+
+    const record = {
+      domain,
+      titleSnippet: (entry.titleSnippet || '').trim().slice(0, 60),
+      goalText: (entry.goalText || '').trim().slice(0, 100),
+      goalKeywords,
+      sessionId: entry.sessionId || null,
+      verdict: 'aligned',
+      timestamp: Date.now()
+    };
+
+    const updated = [record, ...filtered].slice(0, MAX_GOAL_FEEDBACK_ENTRIES);
+    await chrome.storage.local.set({ [GOAL_FEEDBACK_MEMORY_KEY]: updated });
+    console.log(`[NudgeThrough] Saved goal-scoped On-Task feedback: "${domain}" for keywords [${goalKeywords.join(', ')}]`);
+    return true;
+  } catch (error) {
+    console.error('[NudgeThrough] Error saving goal feedback:', error);
+    return false;
+  }
+}
+
 /**
  * Helper to format seconds into readable text for logs
  * @param {number} totalSeconds 

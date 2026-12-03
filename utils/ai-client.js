@@ -4,17 +4,17 @@
  */
 
 import { STANDARD_CATEGORIES, lookupCuratedCategory } from './categories.js';
-import { getSiteCategory, saveCachedSiteCategory, getAIConfig } from '../background/storage.js';
+import { getSiteCategory, saveCachedSiteCategory, getAIConfig, getGoalFeedbackMemory } from '../background/storage.js';
 
 const GEMINI_DEFAULT_MODEL = 'gemini-1.5-flash';
 const OPENAI_DEFAULT_MODEL = 'gpt-4o-mini';
 
 /**
- * Evaluates a focus session's browsing timeline using our Hybrid AI Architecture (Milestone 19).
+ * Evaluates a focus session's browsing timeline using our Hybrid AI Architecture (Milestone 19 & 35).
  * 
  * Evaluation Waterfall:
- * 1. On-Device Chrome Built-in AI (Gemini Nano) if available
- * 2. Cloud LLM (Google Gemini or OpenAI) if user configured custom BYOK key
+ * 1. Cloud LLM (Google Gemini or OpenAI) if user configured custom BYOK key
+ * 2. On-Device Chrome Built-in AI (Gemini Nano) if available
  * 3. Local Semantic Classifier (100% offline, zero-latency, zero-cost fallback)
  * 
  * @param {Object} payload - Session intention, remaining minutes, timeline chunks
@@ -25,9 +25,23 @@ export async function evaluateTimelineSession(payload, aiConfig = {}) {
   const provider = aiConfig.provider || 'local';
   const apiKey = (aiConfig.apiKey || '').trim();
 
+  // Load goal-scoped feedback memory once to adapt both LLM prompts and local rules (Milestone 35)
+  let feedbackMemory = Array.isArray(payload.feedbackMemory) ? payload.feedbackMemory : [];
+  if (!feedbackMemory.length) {
+    try {
+      feedbackMemory = await getGoalFeedbackMemory();
+    } catch {}
+  }
+
+  const enrichedPayload = {
+    ...payload,
+    feedbackMemory,
+    feedbackExamples: formatFeedbackExamplesForPrompt(feedbackMemory, payload.intention, Boolean(aiConfig.shareTitles))
+  };
+
   // Tier 1 & 2: Cloud BYOK if explicitly configured with an active key
   if ((provider === 'gemini' || provider === 'openai') && apiKey) {
-    const cloudPayload = sanitizeCloudPayload(payload, Boolean(aiConfig.shareTitles));
+    const cloudPayload = sanitizeCloudPayload(enrichedPayload, Boolean(aiConfig.shareTitles));
 
     if (provider === 'gemini') {
       try {
@@ -48,9 +62,12 @@ export async function evaluateTimelineSession(payload, aiConfig = {}) {
     }
   }
 
-  // Tier 1: Try Chrome's Built-in On-Device AI (Gemini Nano via Prompt API)
+  // Tier 2: Try Chrome's Built-in On-Device AI (Gemini Nano via Prompt API)
   try {
-    const nanoDecision = await evaluateWithChromeNano(payload);
+    const nanoDecision = await evaluateWithChromeNano({
+      ...enrichedPayload,
+      feedbackExamples: formatFeedbackExamplesForPrompt(feedbackMemory, payload.intention, true)
+    });
     if (nanoDecision) {
       return { ...nanoDecision, engine_used: 'on-device-nano' };
     }
@@ -59,7 +76,7 @@ export async function evaluateTimelineSession(payload, aiConfig = {}) {
   }
 
   // Tier 3: Local Semantic Classifier (100% Offline, Zero-Cost, Instant Fallback)
-  const localDecision = await evaluateWithLocalSemantic(payload);
+  const localDecision = await evaluateWithLocalSemantic(enrichedPayload);
   return { ...localDecision, engine_used: 'local-semantic' };
 }
 
@@ -110,13 +127,17 @@ export function sanitizeCloudPayload(payload, shareTitles = false) {
  * Builds the structured prompt for LLM evaluation.
  */
 function buildEvaluationPrompt(payload) {
+  const feedbackSection = Array.isArray(payload.feedbackExamples) && payload.feedbackExamples.length > 0
+    ? `\nUser's Past Feedback Corrections (respect for matching goal contexts only):\n${payload.feedbackExamples.map(ex => `- ${ex}`).join('\n')}\n`
+    : '';
+
   return `You are NudgeThrough, a context-aware, empathetic AI Focus Coach.
 Evaluate whether the user's browsing activity over their active focus session aligns with their stated goal.
 
 User Goal: "${payload.intention}"
 Time Remaining: ${payload.remainingMinutes} minutes (out of ${payload.targetDurationMinutes}m total)
 Recent Timeline Chunks (with page/video titles):
-${JSON.stringify(payload.timelineChunks, null, 2)}
+${JSON.stringify(payload.timelineChunks, null, 2)}${feedbackSection}
 
 Instructions:
 1. Understand the user's deeper intent across domains and titles:
@@ -590,20 +611,104 @@ function evaluateVideoAlignment(titleClean, subjectKeywords) {
 }
 
 /**
- * Determines whether a specific page/video matches the user's goal and classifies any drift severity (Milestone 29 & 34).
+ * Checks whether two goal keyword arrays have strong semantic overlap (with stem matching).
+ */
+function hasKeywordOverlap(currKeywords = [], savedKeywords = []) {
+  if (!currKeywords.length || !savedKeywords.length) return false;
+  let overlapCount = 0;
+  for (const cw of currKeywords) {
+    if (savedKeywords.some(sw => stemsMatch(cw, sw))) {
+      overlapCount += 1;
+    }
+  }
+  const minLen = Math.min(currKeywords.length, savedKeywords.length);
+  return overlapCount >= 2 || (overlapCount >= 1 && overlapCount / minLen >= 0.5);
+}
+
+/**
+ * Checks if the user previously taught NudgeThrough that `domain` is On-Task for a matching goal or session (Milestone 35).
+ * Scoped strictly to matching goal contexts so marking x.com On-Task for founder outreach NEVER leaks into algorithm study.
+ *
+ * @param {Array} feedbackEntries
+ * @param {string} domain
+ * @param {string} intention
+ * @param {string|null} [currentSessionId=null]
+ * @returns {Object|null} Matching feedback record or null
+ */
+export function matchesGoalScopedFeedback(feedbackEntries = [], domain = '', intention = '', currentSessionId = null) {
+  const domLower = (domain || '').toLowerCase();
+  if (!domLower || !Array.isArray(feedbackEntries) || feedbackEntries.length === 0) {
+    return null;
+  }
+
+  const currKeywords = extractSubjectKeywords(intention);
+
+  for (const entry of feedbackEntries) {
+    if ((entry.domain || '').toLowerCase() !== domLower || entry.verdict !== 'aligned') {
+      continue;
+    }
+    if (currentSessionId && entry.sessionId && entry.sessionId === currentSessionId) {
+      return entry;
+    }
+    if (hasKeywordOverlap(currKeywords, entry.goalKeywords || [])) {
+      return entry;
+    }
+  }
+  return null;
+}
+
+/**
+ * Formats relevant past goal-scoped feedback entries as concise few-shot hints for Gemini Nano / Cloud prompts.
+ */
+export function formatFeedbackExamplesForPrompt(feedbackEntries = [], intention = '', includeTitles = false) {
+  if (!Array.isArray(feedbackEntries) || feedbackEntries.length === 0) return [];
+  const currKeywords = extractSubjectKeywords(intention);
+
+  const relevant = feedbackEntries.filter(entry =>
+    hasKeywordOverlap(currKeywords, entry.goalKeywords || [])
+  );
+  const chosen = relevant.slice(0, 5);
+
+  return chosen.map(entry => {
+    const titlePart = includeTitles && entry.titleSnippet ? ` ("${cleanContentTitle(entry.titleSnippet, entry.domain)}")` : '';
+    const goalPart = entry.goalText || (entry.goalKeywords || []).join(', ');
+    return `For goal "${goalPart}", user confirmed "${entry.domain}"${titlePart} is ON-TASK.`;
+  });
+}
+
+/**
+ * Determines whether a specific page/video matches the user's goal and classifies any drift severity (Milestone 29, 34, 35).
  * 
  * @param {string} title - Page or video title
  * @param {string} domain - Visited domain
  * @param {string} category - Category name ('Video', 'Social', 'Reference', 'Other', etc.)
  * @param {string} intention - User's stated focus intention
  * @param {string} [url=''] - Optional full page URL for login/path disambiguation
+ * @param {{ feedbackMemory?: Array, sessionId?: string|null } | null} [feedbackContext=null]
  * @returns {{ aligned: boolean, driftType: 'hard' | 'gentle' | null, reason: string }}
  */
-export function isContentAlignedWithGoal(title = '', domain = '', category = '', intention = '', url = '') {
+export function isContentAlignedWithGoal(title = '', domain = '', category = '', intention = '', url = '', feedbackContext = null) {
   const domLower = (domain || '').toLowerCase();
   const titleClean = (title || '').toLowerCase().replace(/\s*-\s*youtube$/i, '').trim();
   const subjectKeywords = extractSubjectKeywords(intention);
   const alignedCategories = resolveAlignedCategories(intention);
+
+  // 0. Check goal-scoped learned feedback first (Milestone 35)
+  if (feedbackContext && Array.isArray(feedbackContext.feedbackMemory)) {
+    const learnedMatch = matchesGoalScopedFeedback(
+      feedbackContext.feedbackMemory,
+      domLower,
+      intention,
+      feedbackContext.sessionId || null
+    );
+    if (learnedMatch) {
+      return {
+        aligned: true,
+        driftType: null,
+        reason: `Learned from your feedback for similar goals ("${learnedMatch.goalText || domLower}")`
+      };
+    }
+  }
 
   // 1. Video (YouTube, Netflix, etc.)
   if (category === 'Video' || domLower === 'youtube.com') {
@@ -696,6 +801,17 @@ export async function evaluateWithLocalSemantic(payload) {
   const chunks = Array.isArray(payload.timelineChunks) ? payload.timelineChunks : [];
   const remainingMinutes = payload.remainingMinutes || 0;
 
+  let feedbackMemory = Array.isArray(payload.feedbackMemory) ? payload.feedbackMemory : [];
+  if (!feedbackMemory.length) {
+    try {
+      feedbackMemory = await getGoalFeedbackMemory();
+    } catch {}
+  }
+  const feedbackContext = {
+    feedbackMemory,
+    sessionId: payload.sessionId || null
+  };
+
   let totalDuration = 0;
   let alignedDuration = 0;
   let hardDuration = 0;
@@ -726,7 +842,7 @@ export async function evaluateWithLocalSemantic(payload) {
     const category = await resolveEffectiveCategory(domain, appName);
     categoryDurations[category] = (categoryDurations[category] || 0) + dur;
 
-    const contentCheck = isContentAlignedWithGoal(title, domain, category, intention, url);
+    const contentCheck = isContentAlignedWithGoal(title, domain, category, intention, url, feedbackContext);
     if (contentCheck.aligned) {
       alignedDuration += dur;
     } else if (contentCheck.driftType === 'gentle') {
@@ -762,7 +878,7 @@ export async function evaluateWithLocalSemantic(payload) {
   if (lastChunk && (lastChunk.durationSeconds || 0) >= 15) {
     const lastDom = (lastChunk.domain || '').toLowerCase();
     const lastCat = await resolveEffectiveCategory(lastDom, lastChunk.appName || null);
-    const lastCheck = isContentAlignedWithGoal(lastChunk.title || '', lastDom, lastCat, intention, lastChunk.url || '');
+    const lastCheck = isContentAlignedWithGoal(lastChunk.title || '', lastDom, lastCat, intention, lastChunk.url || '', feedbackContext);
     if (lastCheck.aligned) {
       return {
         status: 'focused',
@@ -789,6 +905,8 @@ export async function evaluateWithLocalSemantic(payload) {
       severity: 'hard',
       alignment_score: alignmentScore,
       nudge_warranted: true,
+      flagged_domain: culprit.domain,
+      flagged_title: sanitizedTitle,
       reasoning: `Goal is "${payload.intention}", but spent ${formatDurationHelper(culprit.seconds)} on ${categoryLabel}${targetLabel}.`,
       nudge_message: generateEmpatheticNudgeMessage({
         goal: payload.intention,
@@ -814,6 +932,8 @@ export async function evaluateWithLocalSemantic(payload) {
       severity: 'gentle',
       alignment_score: alignmentScore,
       nudge_warranted: true,
+      flagged_domain: culprit.domain,
+      flagged_title: sanitizedTitle,
       reasoning: `Slow tangent reading in [${culprit.category}] ${targetLabel} for ${formatDurationHelper(culprit.seconds)}.`,
       nudge_message: generateEmpatheticNudgeMessage({
         goal: payload.intention,

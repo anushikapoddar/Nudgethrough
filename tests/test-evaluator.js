@@ -24,6 +24,11 @@ globalThis.chrome = {
 };
 
 const {
+  getGoalFeedbackMemory,
+  saveGoalFeedback
+} = await import('../background/storage.js');
+
+const {
   resolveAlignedCategories,
   evaluateWithLocalSemantic,
   getNanoModelAvailability,
@@ -32,7 +37,9 @@ const {
   cleanContentTitle,
   cleanGoalForCopy,
   generateEmpatheticNudgeMessage,
-  sanitizeCloudPayload
+  sanitizeCloudPayload,
+  matchesGoalScopedFeedback,
+  formatFeedbackExamplesForPrompt
 } = await import('../utils/ai-client.js');
 
 async function runTests() {
@@ -401,7 +408,57 @@ async function runTests() {
   assert.strictEqual(hardSocialDecision.severity, 'hard', 'Instagram reels must trigger urgent "hard" distraction');
   console.log('  ✅ Passed!');
 
-  console.log('\n🎉 ALL TESTS (INCLUDING MILESTONE 34 SMART INTENT & SEVERITY ENGINE) PASSED SUCCESSFULLY!');
+  // Test 15: Milestone 35 - Goal-Scoped On-Task Feedback Memory & Learning Isolation
+  console.log('Test 15: Milestone 35 - Goal-scoped On-Task memory adapts without leaking across unrelated goals');
+  await saveGoalFeedback({
+    domain: 'x.com',
+    titleSnippet: 'Founder AMA Thread',
+    goalText: 'Reach founders for a job',
+    goalKeywords: extractSubjectKeywords('Reach founders for a job'),
+    sessionId: 'sess_outreach_1'
+  });
+
+  const savedMemory = await getGoalFeedbackMemory();
+  assert.strictEqual(savedMemory.length, 1, 'Feedback entry should persist cleanly');
+
+  // 15a: Future similar goal ("Explore AI founders") SHOULD recognize x.com as learned On-Task
+  const futureFounderDecision = await evaluateWithLocalSemantic({
+    sessionId: 'sess_outreach_2',
+    intention: 'Explore AI founders',
+    remainingMinutes: 20,
+    targetDurationMinutes: 30,
+    timelineChunks: [
+      { domain: 'x.com', title: 'Top AI Founders / X', durationSeconds: 90 }
+    ]
+  });
+  assert.strictEqual(futureFounderDecision.status, 'focused', 'Similar future goal MUST apply learned feedback');
+  assert.strictEqual(futureFounderDecision.nudge_warranted, false);
+
+  // 15b: Unrelated goal ("Study algorithms") MUST NOT leak x.com whitelist
+  const unrelatedStudyDecision = await evaluateWithLocalSemantic({
+    sessionId: 'sess_algo_1',
+    intention: 'Study graph algorithms',
+    remainingMinutes: 20,
+    targetDurationMinutes: 30,
+    timelineChunks: [
+      { domain: 'x.com', title: 'Home / X', durationSeconds: 90 }
+    ]
+  });
+  assert.strictEqual(unrelatedStudyDecision.status, 'distracted', 'Unrelated goal MUST NOT allow x.com');
+  assert.strictEqual(unrelatedStudyDecision.nudge_warranted, true);
+  assert.strictEqual(unrelatedStudyDecision.flagged_domain, 'x.com');
+
+  // 15c: Few-shot examples only inject for matching goal context and honor shareTitles privacy
+  const promptExamplesPrivate = formatFeedbackExamplesForPrompt(savedMemory, 'Explore AI founders', false);
+  assert.strictEqual(promptExamplesPrivate.length, 1);
+  assert(!promptExamplesPrivate[0].includes('Founder AMA Thread'), 'Title must stay scrubbed when shareTitles is false');
+
+  const promptExamplesUnrelated = formatFeedbackExamplesForPrompt(savedMemory, 'Study graph algorithms', true);
+  assert.strictEqual(promptExamplesUnrelated.length, 0, 'Unrelated goals must not receive mismatched few-shot examples');
+  assert.strictEqual(matchesGoalScopedFeedback(savedMemory, 'x.com', 'Study graph algorithms', 'sess_algo_1'), null);
+  console.log('  ✅ Passed!');
+
+  console.log('\n🎉 ALL TESTS (INCLUDING MILESTONE 35 GOAL-SCOPED LEARNING ENGINE) PASSED SUCCESSFULLY!');
 }
 
 runTests().catch(err => {
