@@ -471,10 +471,23 @@ export function generateEmpatheticNudgeMessage({
   domain = '',
   category = '',
   severity = 'hard',
+  escalationLevel = 1,
   remainingMinutes = 0
 }) {
   const goalDisplay = cleanGoalForCopy(goal);
   const titleLower = (cleanTitle || '').toLowerCase();
+  const siteLabel = domain || 'this site';
+  const timeLeftNote = remainingMinutes > 0 ? ` — ${remainingMinutes}m left` : '';
+
+  // Escalation Level 3+: Persistent repeated drift in the same focus session
+  if (severity !== 'gentle' && escalationLevel >= 3) {
+    return `Back on ${siteLabel} again${timeLeftNote}! Close this tab right now and lock back in on "${goalDisplay}".`;
+  }
+
+  // Escalation Level 2: Second strike / reopened distraction after stepping away once
+  if (severity !== 'gentle' && escalationLevel === 2) {
+    return `Second strike on ${siteLabel}${timeLeftNote}. You already pulled away once — close it and finish "${goalDisplay}"!`;
+  }
 
   // Gentle check-in tier: adjacent knowledge reading / slow tangent drift
   if (severity === 'gentle') {

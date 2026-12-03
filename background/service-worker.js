@@ -34,7 +34,9 @@ import {
   getNudgeDeliveryMode,
   setNudgeDeliveryMode,
   getGoalFeedbackMemory,
-  saveGoalFeedback
+  saveGoalFeedback,
+  recordFocusNudgeEvent,
+  computeNudgeEscalationLevel
 } from './storage.js';
 import {
   testAIConnection,
@@ -42,7 +44,8 @@ import {
   resolveAlignedCategories,
   isContentAlignedWithGoal,
   extractSubjectKeywords,
-  cleanContentTitle
+  cleanContentTitle,
+  generateEmpatheticNudgeMessage
 } from '../utils/ai-client.js';
 import { lookupCuratedCategory } from '../utils/categories.js';
 
@@ -376,152 +379,298 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
     deliveryMode = await getNudgeDeliveryMode();
   } catch {}
 
+  const session = await getActiveFocusSession();
+  const severity = aiDecision.severity || (aiDecision.status === 'drifting' ? 'gentle' : 'hard');
+
+  let activeTab = null;
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    activeTab = tab || null;
+  } catch {}
+
+  const targetDomain = aiDecision.flagged_domain || (activeTab && activeTab.url ? extractDomain(activeTab.url) : '') || '';
+  const targetTitle = aiDecision.flagged_title || (activeTab ? activeTab.title : '') || '';
+  const escalationLevel = computeNudgeEscalationLevel(session, targetDomain, severity);
+
+  let nudgeMessage = aiDecision.nudge_message || 'Ready to refocus on your goal?';
+  if (escalationLevel >= 2 && session) {
+    const remainingMinutes = Math.max(0, Math.round((session.endTime - now) / 60000));
+    nudgeMessage = generateEmpatheticNudgeMessage({
+      goal: session.intention,
+      cleanTitle: targetTitle,
+      domain: targetDomain,
+      severity,
+      escalationLevel,
+      remainingMinutes
+    });
+  }
+
   let inPageDelivered = false;
 
-  // 1. In-Page Floating Focus Banner (Default & Recommended)
-  const severity = aiDecision.severity || (aiDecision.status === 'drifting' ? 'gentle' : 'hard');
+  // 1. In-Page Floating Focus Banner / Escalated Focus Shield (Milestones 32 & 36)
   if (deliveryMode === 'in_page' || deliveryMode === 'both') {
     try {
       const distractingTabId = getLastDistractingTabId();
-      const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
       // Security & accuracy: Only inject into the tab if it matches the distracting tab
       const isTargetTab = activeTab && (activeTab.id === distractingTabId || !distractingTabId);
       if (isTargetTab && activeTab.id && activeTab.url && !activeTab.url.startsWith('chrome://') && !activeTab.url.startsWith('chrome-extension://')) {
-        const targetDomain = aiDecision.flagged_domain || extractDomain(activeTab.url) || '';
-        const targetTitle = aiDecision.flagged_title || activeTab.title || '';
-
         await chrome.scripting.executeScript({
           target: { tabId: activeTab.id },
-          func: (nudgeMsg, nudgeSeverity, flaggedDomain, flaggedTitle) => {
+          func: (nudgeMsg, nudgeSeverity, level, flaggedDomain, flaggedTitle) => {
             const existing = document.getElementById('nudgethrough-floating-nudge');
             if (existing) existing.remove();
 
-            const isGentle = nudgeSeverity === 'gentle';
-            const borderColor = isGentle ? 'rgba(245, 158, 11, 0.45)' : 'rgba(239, 68, 68, 0.45)';
-            const glowColor = isGentle ? 'rgba(245, 158, 11, 0.22)' : 'rgba(239, 68, 68, 0.25)';
-            const badgeBg = isGentle ? 'rgba(245, 158, 11, 0.14)' : 'rgba(239, 68, 68, 0.15)';
-            const badgeBorder = isGentle ? 'rgba(245, 158, 11, 0.35)' : 'rgba(239, 68, 68, 0.35)';
-            const badgeColor = isGentle ? '#fbbf24' : '#f87171';
+            const isGentle = nudgeSeverity === 'gentle' && level === 0;
+            const isShield = level >= 2;
+            const isLockIn = level >= 3;
+
+            const borderColor = isGentle
+              ? 'rgba(245, 158, 11, 0.45)'
+              : isLockIn
+                ? 'rgba(239, 68, 68, 0.85)'
+                : isShield
+                  ? 'rgba(239, 68, 68, 0.7)'
+                  : 'rgba(239, 68, 68, 0.45)';
+            const glowColor = isGentle
+              ? 'rgba(245, 158, 11, 0.22)'
+              : isShield
+                ? 'rgba(239, 68, 68, 0.4)'
+                : 'rgba(239, 68, 68, 0.25)';
+            const badgeBg = isGentle ? 'rgba(245, 158, 11, 0.14)' : 'rgba(239, 68, 68, 0.18)';
+            const badgeBorder = isGentle ? 'rgba(245, 158, 11, 0.35)' : 'rgba(239, 68, 68, 0.45)';
+            const badgeColor = isGentle ? '#fbbf24' : '#fca5a5';
             const dotColor = isGentle ? '#f59e0b' : '#ef4444';
-            const badgeLabel = isGentle ? 'Gentle Check-In' : 'Focus Drift Detected';
+
+            const badgeLabel = isGentle
+              ? 'Gentle Check-In'
+              : isLockIn
+                ? 'Lock-In Guard • Strike 3+'
+                : isShield
+                  ? '2nd Strike • Repeat Drift'
+                  : 'Focus Drift Detected';
             const actionLabel = isGentle ? 'Refocus & Close Tab' : 'Back to Work & Close Tab';
 
             const toast = document.createElement('div');
             toast.id = 'nudgethrough-floating-nudge';
-            toast.innerHTML = `
-              <div style="
-                position: fixed;
-                top: 24px;
-                left: 50%;
-                transform: translateX(-50%);
-                z-index: 2147483647;
-                background: rgba(13, 17, 23, 0.96);
-                backdrop-filter: blur(16px);
-                border: 1px solid ${borderColor};
-                border-radius: 14px;
-                box-shadow: 0 16px 48px rgba(0,0,0,0.85), 0 0 24px ${glowColor};
-                padding: 14px 20px;
-                display: flex;
-                align-items: center;
-                gap: 16px;
-                color: #f0f6fc;
-                font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-                font-size: 13px;
-                max-width: 780px;
-                animation: nudgeSlideDown 0.3s cubic-bezier(0.16, 1, 0.3, 1);
-              ">
-                <style>
-                  @keyframes nudgeSlideDown {
-                    from { transform: translate(-50%, -24px); opacity: 0; }
-                    to { transform: translate(-50%, 0); opacity: 1; }
-                  }
-                  @keyframes pulseDot {
-                    0%, 100% { opacity: 1; transform: scale(1); }
-                    50% { opacity: 0.5; transform: scale(0.85); }
-                  }
-                </style>
-                <div style="
-                  display: flex;
-                  flex-direction: column;
-                  gap: 4px;
-                  min-width: 280px;
-                ">
-                  <div style="display: flex; align-items: center; gap: 8px;">
-                    <span style="
-                      background: ${badgeBg};
-                      border: 1px solid ${badgeBorder};
-                      color: ${badgeColor};
-                      font-size: 10px;
-                      font-weight: 700;
-                      text-transform: uppercase;
-                      letter-spacing: 0.6px;
-                      padding: 2px 8px;
-                      border-radius: 9999px;
-                      display: inline-flex;
-                      align-items: center;
-                      gap: 5px;
-                    ">
-                      <span style="width: 6px; height: 6px; border-radius: 50%; background: ${dotColor}; box-shadow: 0 0 8px ${dotColor}; animation: pulseDot 2s infinite;"></span>
-                      ${badgeLabel}
-                    </span>
-                    <span style="font-size: 11px; color: #8b949e; font-weight: 500;">NudgeThrough</span>
-                  </div>
-                  <div id="nudgethrough-toast-message" style="font-size: 13px; font-weight: 600; color: #f0f6fc; line-height: 1.4;"></div>
-                </div>
 
-                <div style="display: flex; align-items: center; gap: 8px; margin-left: auto;">
-                  <button id="nudgethrough-toast-refocus" style="
-                    background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
-                    border: none;
-                    border-radius: 8px;
-                    color: #ffffff;
-                    font-size: 12px;
-                    font-weight: 600;
-                    padding: 8px 14px;
-                    cursor: pointer;
-                    white-space: nowrap;
-                    box-shadow: 0 2px 10px rgba(99,102,241,0.45);
-                    transition: transform 0.15s ease;
-                  ">${actionLabel}</button>
-                  <button id="nudgethrough-toast-ontask" style="
-                    background: rgba(16, 185, 129, 0.14);
-                    border: 1px solid rgba(16, 185, 129, 0.35);
-                    border-radius: 8px;
-                    color: #34d399;
-                    font-size: 12px;
-                    font-weight: 600;
-                    padding: 8px 12px;
-                    cursor: pointer;
-                    white-space: nowrap;
-                    transition: background 0.15s ease;
-                  " title="Teach NudgeThrough this site supports your current goal">On-Task</button>
-                  <button id="nudgethrough-toast-break" style="
-                    background: rgba(255, 255, 255, 0.08);
-                    border: 1px solid rgba(255, 255, 255, 0.14);
-                    border-radius: 8px;
-                    color: #c9d1d9;
-                    font-size: 12px;
-                    font-weight: 500;
-                    padding: 8px 12px;
-                    cursor: pointer;
-                    white-space: nowrap;
-                    transition: background 0.15s ease;
-                  ">Take 5m Break</button>
-                  <button id="nudgethrough-toast-dismiss" style="
-                    background: none;
-                    border: none;
-                    color: #8b949e;
-                    font-size: 18px;
-                    cursor: pointer;
-                    padding: 0 6px;
-                    line-height: 1;
+            if (isShield) {
+              // Level 2 & 3+: Centered Blurred Focus Shield Overlay blocking the feed underneath
+              toast.innerHTML = `
+                <div style="
+                  position: fixed;
+                  inset: 0;
+                  z-index: 2147483647;
+                  background: rgba(7, 10, 15, ${isLockIn ? '0.84' : '0.72'});
+                  backdrop-filter: blur(${isLockIn ? '14px' : '9px'});
+                  display: flex;
+                  align-items: center;
+                  justify-content: center;
+                  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+                  animation: nudgeFadeIn 0.22s ease;
+                ">
+                  <style>
+                    @keyframes nudgeFadeIn {
+                      from { opacity: 0; transform: scale(0.97); }
+                      to { opacity: 1; transform: scale(1); }
+                    }
+                    @keyframes pulseDot {
+                      0%, 100% { opacity: 1; transform: scale(1); }
+                      50% { opacity: 0.45; transform: scale(0.85); }
+                    }
+                  </style>
+                  <div style="
+                    width: 92%;
+                    max-width: 480px;
+                    background: #0d1117;
+                    border: 1.5px solid ${borderColor};
+                    border-radius: 18px;
+                    box-shadow: 0 24px 72px rgba(0,0,0,0.92), 0 0 40px ${glowColor};
+                    padding: 26px 28px;
+                    color: #f0f6fc;
                     display: flex;
-                    align-items: center;
-                    justify-content: center;
-                  ">&times;</button>
+                    flex-direction: column;
+                    gap: 16px;
+                  ">
+                    <div style="display: flex; align-items: center; justify-content: space-between;">
+                      <span style="
+                        background: ${badgeBg};
+                        border: 1px solid ${badgeBorder};
+                        color: ${badgeColor};
+                        font-size: 11px;
+                        font-weight: 800;
+                        text-transform: uppercase;
+                        letter-spacing: 0.7px;
+                        padding: 4px 10px;
+                        border-radius: 9999px;
+                        display: inline-flex;
+                        align-items: center;
+                        gap: 6px;
+                      ">
+                        <span style="width: 7px; height: 7px; border-radius: 50%; background: ${dotColor}; box-shadow: 0 0 10px ${dotColor}; animation: pulseDot 1.4s infinite;"></span>
+                        ${badgeLabel}
+                      </span>
+                      <span style="font-size: 11px; color: #8b949e; font-weight: 600;">NudgeThrough</span>
+                    </div>
+
+                    <div id="nudgethrough-toast-message" style="font-size: 16px; font-weight: 650; color: #f8fafc; line-height: 1.45;"></div>
+
+                    <button id="nudgethrough-toast-refocus" style="
+                      width: 100%;
+                      background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
+                      border: none;
+                      border-radius: 10px;
+                      color: #ffffff;
+                      font-size: 13px;
+                      font-weight: 700;
+                      padding: 12px 18px;
+                      cursor: pointer;
+                      box-shadow: 0 4px 16px rgba(99,102,241,0.5);
+                    ">${actionLabel}</button>
+
+                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 2px;">
+                      <button id="nudgethrough-toast-ontask" style="
+                        flex: 1;
+                        background: rgba(16, 185, 129, 0.12);
+                        border: 1px solid rgba(16, 185, 129, 0.32);
+                        border-radius: 8px;
+                        color: #34d399;
+                        font-size: 12px;
+                        font-weight: 600;
+                        padding: 8px 10px;
+                        cursor: pointer;
+                      ">On-Task</button>
+                      <button id="nudgethrough-toast-break" style="
+                        flex: 1;
+                        background: rgba(255, 255, 255, 0.06);
+                        border: 1px solid rgba(255, 255, 255, 0.14);
+                        border-radius: 8px;
+                        color: #c9d1d9;
+                        font-size: 12px;
+                        font-weight: 500;
+                        padding: 8px 10px;
+                        cursor: pointer;
+                      ">Take 5m Break</button>
+                      <button id="nudgethrough-toast-dismiss" style="
+                        flex: 1;
+                        background: rgba(255, 255, 255, 0.04);
+                        border: 1px solid rgba(255, 255, 255, 0.1);
+                        border-radius: 8px;
+                        color: #8b949e;
+                        font-size: 12px;
+                        font-weight: 500;
+                        padding: 8px 10px;
+                        cursor: pointer;
+                      ">Dismiss</button>
+                    </div>
+                  </div>
                 </div>
-              </div>
-            `;
+              `;
+            } else {
+              // Level 0 & 1: Sleek Top Floating Bar
+              toast.innerHTML = `
+                <div style="
+                  position: fixed;
+                  top: 24px;
+                  left: 50%;
+                  transform: translateX(-50%);
+                  z-index: 2147483647;
+                  background: rgba(13, 17, 23, 0.96);
+                  backdrop-filter: blur(16px);
+                  border: 1px solid ${borderColor};
+                  border-radius: 14px;
+                  box-shadow: 0 16px 48px rgba(0,0,0,0.85), 0 0 24px ${glowColor};
+                  padding: 14px 20px;
+                  display: flex;
+                  align-items: center;
+                  gap: 16px;
+                  color: #f0f6fc;
+                  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+                  font-size: 13px;
+                  max-width: 780px;
+                  animation: nudgeSlideDown 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+                ">
+                  <style>
+                    @keyframes nudgeSlideDown {
+                      from { transform: translate(-50%, -24px); opacity: 0; }
+                      to { transform: translate(-50%, 0); opacity: 1; }
+                    }
+                    @keyframes pulseDot {
+                      0%, 100% { opacity: 1; transform: scale(1); }
+                      50% { opacity: 0.5; transform: scale(0.85); }
+                    }
+                  </style>
+                  <div style="display: flex; flex-direction: column; gap: 4px; min-width: 280px;">
+                    <div style="display: flex; align-items: center; gap: 8px;">
+                      <span style="
+                        background: ${badgeBg};
+                        border: 1px solid ${badgeBorder};
+                        color: ${badgeColor};
+                        font-size: 10px;
+                        font-weight: 700;
+                        text-transform: uppercase;
+                        letter-spacing: 0.6px;
+                        padding: 2px 8px;
+                        border-radius: 9999px;
+                        display: inline-flex;
+                        align-items: center;
+                        gap: 5px;
+                      ">
+                        <span style="width: 6px; height: 6px; border-radius: 50%; background: ${dotColor}; box-shadow: 0 0 8px ${dotColor}; animation: pulseDot 2s infinite;"></span>
+                        ${badgeLabel}
+                      </span>
+                      <span style="font-size: 11px; color: #8b949e; font-weight: 500;">NudgeThrough</span>
+                    </div>
+                    <div id="nudgethrough-toast-message" style="font-size: 13px; font-weight: 600; color: #f0f6fc; line-height: 1.4;"></div>
+                  </div>
+
+                  <div style="display: flex; align-items: center; gap: 8px; margin-left: auto;">
+                    <button id="nudgethrough-toast-refocus" style="
+                      background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
+                      border: none;
+                      border-radius: 8px;
+                      color: #ffffff;
+                      font-size: 12px;
+                      font-weight: 600;
+                      padding: 8px 14px;
+                      cursor: pointer;
+                      white-space: nowrap;
+                      box-shadow: 0 2px 10px rgba(99,102,241,0.45);
+                    ">${actionLabel}</button>
+                    <button id="nudgethrough-toast-ontask" style="
+                      background: rgba(16, 185, 129, 0.14);
+                      border: 1px solid rgba(16, 185, 129, 0.35);
+                      border-radius: 8px;
+                      color: #34d399;
+                      font-size: 12px;
+                      font-weight: 600;
+                      padding: 8px 12px;
+                      cursor: pointer;
+                      white-space: nowrap;
+                    " title="Teach NudgeThrough this site supports your current goal">On-Task</button>
+                    <button id="nudgethrough-toast-break" style="
+                      background: rgba(255, 255, 255, 0.08);
+                      border: 1px solid rgba(255, 255, 255, 0.14);
+                      border-radius: 8px;
+                      color: #c9d1d9;
+                      font-size: 12px;
+                      font-weight: 500;
+                      padding: 8px 12px;
+                      cursor: pointer;
+                      white-space: nowrap;
+                    ">Take 5m Break</button>
+                    <button id="nudgethrough-toast-dismiss" style="
+                      background: none;
+                      border: none;
+                      color: #8b949e;
+                      font-size: 18px;
+                      cursor: pointer;
+                      padding: 0 6px;
+                      line-height: 1;
+                    ">&times;</button>
+                  </div>
+                </div>
+              `;
+            }
 
             // Securely set message via textContent to prevent XSS (GitHub Issue #3)
             const msgEl = toast.querySelector('#nudgethrough-toast-message');
@@ -543,30 +692,66 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
               });
               toast.remove();
             });
-            document.getElementById('nudgethrough-toast-break')?.addEventListener('click', () => {
+
+            const breakBtn = document.getElementById('nudgethrough-toast-break');
+            const dismissBtn = document.getElementById('nudgethrough-toast-dismiss');
+
+            breakBtn?.addEventListener('click', () => {
+              if (breakBtn.disabled) return;
               chrome.runtime.sendMessage({ type: 'NUDGE_ACTION_TAKE_BREAK' });
               toast.remove();
             });
-            document.getElementById('nudgethrough-toast-dismiss')?.addEventListener('click', () => {
+            dismissBtn?.addEventListener('click', () => {
+              if (dismissBtn.disabled) return;
               toast.remove();
             });
 
-            // Auto-dismiss after 40 seconds
-            setTimeout(() => {
-              if (document.getElementById('nudgethrough-floating-nudge')) {
-                toast.remove();
-              }
-            }, 40000);
+            // Level 3+: 5-second deliberate unlock friction on Break / Dismiss (Back to Work stays instant)
+            if (isLockIn && dismissBtn && breakBtn) {
+              let secsLeft = 5;
+              const origBreak = breakBtn.textContent;
+              const applyLockState = (locked, sec) => {
+                [breakBtn, dismissBtn].forEach(btn => {
+                  btn.disabled = locked;
+                  btn.style.opacity = locked ? '0.45' : '1';
+                  btn.style.cursor = locked ? 'not-allowed' : 'pointer';
+                });
+                dismissBtn.textContent = locked ? `Dismiss (${sec}s)` : 'Dismiss';
+                breakBtn.textContent = locked ? `Break (${sec}s)` : origBreak;
+              };
+              applyLockState(true, secsLeft);
+              const timer = setInterval(() => {
+                secsLeft -= 1;
+                if (secsLeft <= 0) {
+                  clearInterval(timer);
+                  applyLockState(false, 0);
+                } else {
+                  applyLockState(true, secsLeft);
+                }
+              }, 1000);
+            }
+
+            // Only auto-dismiss Level 0/1 top bars; Level 2/3 shields wait for user action
+            if (!isShield) {
+              setTimeout(() => {
+                if (document.getElementById('nudgethrough-floating-nudge')) {
+                  toast.remove();
+                }
+              }, 40000);
+            }
           },
-          args: [aiDecision.nudge_message || 'Ready to refocus on your goal?', severity, targetDomain, targetTitle]
+          args: [nudgeMessage, severity, escalationLevel, targetDomain, targetTitle]
         });
         inPageDelivered = true;
-        console.log(`[NudgeThrough] 🎯 In-Page Focus Banner delivered onto Tab ID: ${activeTab.id}`);
+        console.log(`[NudgeThrough] 🎯 In-Page Focus Alert (Level ${escalationLevel}) delivered onto Tab ID: ${activeTab.id}`);
       }
     } catch (injectErr) {
       console.debug('[NudgeThrough] In-tab nudge injection notice:', injectErr.message);
     }
   }
+
+  // Record strike immediately once delivered (either in-page or desktop)
+  await recordFocusNudgeEvent({ domain: targetDomain, action: 'nudge' });
 
   // 2. Deliver Desktop Notification if mode is 'desktop', 'both', or as fallback if in-page injection failed
   const needsDesktop = deliveryMode === 'desktop' || deliveryMode === 'both' || !inPageDelivered;
@@ -574,12 +759,18 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
     return inPageDelivered;
   }
 
+  const notifTitle = escalationLevel >= 3
+    ? 'Lock-In Guard • NudgeThrough'
+    : escalationLevel === 2
+      ? '2nd Strike • NudgeThrough'
+      : 'NudgeThrough • Focus Coach';
+
   const notifId = `${NOTIF_ID_PREFIX}${now}`;
   const options = {
     type: 'basic',
     iconUrl: ICON_128_URL,
-    title: 'NudgeThrough • Focus Coach',
-    message: aiDecision.nudge_message || 'Ready to refocus on your goal?',
+    title: notifTitle,
+    message: nudgeMessage,
     priority: 2,
     requireInteraction: true,
     buttons: [
@@ -616,6 +807,9 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
 async function executeBackToWorkAndCloseDistraction(notifId) {
   console.log('[NudgeThrough] 🚀 Action triggered: Back to Work & Close Distraction');
   await chrome.notifications.clear(notifId);
+  // Reset cooldown & record strike closure so immediate repeat visits trigger escalation
+  lastNudgeTime = 0;
+  await recordFocusNudgeEvent({ action: 'closed' });
 
   const DISTRACTION_SET = new Set(['youtube.com', 'instagram.com', 'x.com', 'twitter.com', 'tiktok.com', 'reddit.com', 'facebook.com', 'netflix.com']);
   const distractingTabId = getLastDistractingTabId();
@@ -1242,8 +1436,9 @@ async function handleTab(tab) {
   try {
     if (activeSession && activeSession.status === 'active') {
       if (domain && isDistraction) {
-        const delayMins = driftType === 'gentle' ? 2 : 1;
-        const triggerSecs = driftType === 'gentle' ? 120 : 60;
+        const isRepeatStrike = (activeSession.closedDistractionCount || 0) >= 1 || (activeSession.nudgeCount || 0) >= 1;
+        const delayMins = driftType === 'gentle' ? 2 : (isRepeatStrike ? 0.5 : 1);
+        const triggerSecs = driftType === 'gentle' ? 120 : (isRepeatStrike ? 20 : 60);
 
         // 1. Arm the reactive alarm only if not already ticking (avoids reset on URL change)
         const existingAlarm = await chrome.alarms.get(REACTIVE_DRIFT_ALARM_NAME);

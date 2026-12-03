@@ -25,7 +25,10 @@ globalThis.chrome = {
 
 const {
   getGoalFeedbackMemory,
-  saveGoalFeedback
+  saveGoalFeedback,
+  startFocusSession,
+  recordFocusNudgeEvent,
+  computeNudgeEscalationLevel
 } = await import('../background/storage.js');
 
 const {
@@ -458,7 +461,41 @@ async function runTests() {
   assert.strictEqual(matchesGoalScopedFeedback(savedMemory, 'x.com', 'Study graph algorithms', 'sess_algo_1'), null);
   console.log('  ✅ Passed!');
 
-  console.log('\n🎉 ALL TESTS (INCLUDING MILESTONE 35 GOAL-SCOPED LEARNING ENGINE) PASSED SUCCESSFULLY!');
+  // Test 16: Milestone 36 - Progressive Nudge Escalation (Levels 0 -> 1 -> 2 -> 3)
+  console.log('Test 16: Milestone 36 - Escalation ladder triggers Blurred Shield on 2nd strike & Lock-In on 3rd strike');
+  let sess = await startFocusSession('reach out to founders', 5);
+  assert.strictEqual(computeNudgeEscalationLevel(sess, 'wikipedia.org', 'gentle'), 0, 'Gentle drift stays Level 0');
+  assert.strictEqual(computeNudgeEscalationLevel(sess, 'instagram.com', 'hard'), 1, 'First hard drift is Level 1');
+
+  // Record 1st nudge + Back to Work tab close
+  sess = await recordFocusNudgeEvent({ domain: 'instagram.com', action: 'nudge' });
+  sess = await recordFocusNudgeEvent({ domain: 'instagram.com', action: 'closed' });
+  assert.strictEqual(computeNudgeEscalationLevel(sess, 'instagram.com', 'hard'), 2, 'Repeat return after closing tab MUST escalate to Level 2 (Shield)');
+
+  const level2Msg = generateEmpatheticNudgeMessage({
+    goal: 'reach out to founders',
+    domain: 'instagram.com',
+    severity: 'hard',
+    escalationLevel: 2,
+    remainingMinutes: 3
+  });
+  assert(/second strike/i.test(level2Msg), 'Level 2 copy must call out second strike clearly');
+
+  // Record 2nd nudge -> 3rd strike reaches Level 3 Lock-In Guard
+  sess = await recordFocusNudgeEvent({ domain: 'instagram.com', action: 'nudge' });
+  assert.strictEqual(computeNudgeEscalationLevel(sess, 'instagram.com', 'hard'), 3, '3rd strike MUST escalate to Level 3 (Lock-In Guard)');
+
+  const level3Msg = generateEmpatheticNudgeMessage({
+    goal: 'reach out to founders',
+    domain: 'instagram.com',
+    severity: 'hard',
+    escalationLevel: 3,
+    remainingMinutes: 2
+  });
+  assert(/back on instagram\.com again/i.test(level3Msg), 'Level 3 copy must call out repeated return');
+  console.log('  ✅ Passed!');
+
+  console.log('\n🎉 ALL TESTS (INCLUDING MILESTONE 36 PROGRESSIVE ESCALATION) PASSED SUCCESSFULLY!');
 }
 
 runTests().catch(err => {

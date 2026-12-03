@@ -335,7 +335,11 @@ export async function startFocusSession(intention, durationMinutes = 25) {
     targetDurationMinutes: safeDuration,
     startTime: now,
     endTime,
-    status: 'active'
+    status: 'active',
+    nudgeCount: 0,
+    closedDistractionCount: 0,
+    domainNudgeCounts: {},
+    lastNudgedDomain: null
   };
 
   try {
@@ -344,6 +348,67 @@ export async function startFocusSession(intention, durationMinutes = 25) {
     return session;
   } catch (error) {
     console.error('[NudgeThrough] Failed to start focus session:', error);
+    return null;
+  }
+}
+
+/**
+ * Computes progressive nudge escalation level for an active session (Milestone 36).
+ * Level 0: Gentle Check-In (slow tangent reading)
+ * Level 1: First hard drift (top banner)
+ * Level 2: Repeat drift / returned after closing tab (centered blurred Focus Shield)
+ * Level 3: 3rd+ strike Lock-In Guard (centered shield + 5s dismiss friction)
+ *
+ * @param {Object | null} session
+ * @param {string} [domain='']
+ * @param {'hard' | 'gentle'} [severity='hard']
+ * @returns {0 | 1 | 2 | 3}
+ */
+export function computeNudgeEscalationLevel(session, domain = '', severity = 'hard') {
+  if (severity === 'gentle') return 0;
+  if (!session) return 1;
+
+  const domLower = (domain || '').toLowerCase();
+  const priorNudges = session.nudgeCount || 0;
+  const domainStrikes = (session.domainNudgeCounts && domLower) ? (session.domainNudgeCounts[domLower] || 0) : 0;
+  const priorCloses = session.closedDistractionCount || 0;
+
+  if (priorNudges >= 2 || domainStrikes >= 2 || (priorNudges >= 1 && priorCloses >= 2)) {
+    return 3;
+  }
+  if (priorNudges >= 1 || domainStrikes >= 1 || priorCloses >= 1) {
+    return 2;
+  }
+  return 1;
+}
+
+/**
+ * Records nudge delivery or tab-closure strikes on the active focus session (Milestone 36).
+ * @param {{ domain?: string, action?: 'nudge' | 'closed' }} params
+ * @returns {Promise<Object | null>}
+ */
+export async function recordFocusNudgeEvent({ domain = '', action = 'nudge' } = {}) {
+  try {
+    const result = await chrome.storage.local.get(FOCUS_SESSION_KEY);
+    const session = result[FOCUS_SESSION_KEY];
+    if (!session || session.status !== 'active') return null;
+
+    const domLower = (domain || '').toLowerCase();
+    if (action === 'nudge') {
+      session.nudgeCount = (session.nudgeCount || 0) + 1;
+      session.domainNudgeCounts = session.domainNudgeCounts || {};
+      if (domLower) {
+        session.domainNudgeCounts[domLower] = (session.domainNudgeCounts[domLower] || 0) + 1;
+        session.lastNudgedDomain = domLower;
+      }
+    } else if (action === 'closed') {
+      session.closedDistractionCount = (session.closedDistractionCount || 0) + 1;
+    }
+
+    await chrome.storage.local.set({ [FOCUS_SESSION_KEY]: session });
+    return session;
+  } catch (error) {
+    console.debug('[NudgeThrough] Error recording focus nudge event:', error);
     return null;
   }
 }
