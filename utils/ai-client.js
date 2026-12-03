@@ -145,7 +145,7 @@ ${JSON.stringify(payload.timelineChunks, null, 2)}${feedbackSection}${escalation
 Instructions:
 1. Understand the user's deeper intent across domains and titles:
    - Unfamiliar SaaS tools, AI agents/assistants, startup websites, job portals, and login/OAuth screens ("Sign in to...") are ON-TASK when exploring tools, researching, or applying/reaching out. Do NOT treat an unfamiliar domain as a distraction without leisure/shopping/gaming evidence.
-   - Professional networks (e.g. LinkedIn) and relevant X/social threads are ON-TASK if the goal involves job hunting, reaching founders, networking, or outreach.
+   - Professional networks (e.g. LinkedIn) and relevant X/social threads are ON-TASK if the goal involves job hunting, reaching founders, networking, or outreach. However, leisure social feeds/stories like Instagram, TikTok, Netflix, or Twitch are HARD distractions unless the goal explicitly names that platform.
 2. CRITICAL VIDEO RELEVANCE RULE:
    - Do NOT mark YouTube videos as aligned merely because the goal mentions "video" or "watch". The video title must relate to the actual subject topic.
 3. Severity Tiers:
@@ -1125,11 +1125,12 @@ export async function evaluateWithLocalSemantic(payload) {
   // Recency Guard (Milestone 30): If the user already self-corrected to an aligned tab for >= 15s,
   // suppress stale alerts for an older distraction in the window.
   const lastChunk = chunks.length > 0 ? chunks[chunks.length - 1] : null;
-  if (lastChunk && (lastChunk.durationSeconds || 0) >= 15) {
+  let lastChunkCheck = null;
+  if (lastChunk) {
     const lastDom = (lastChunk.domain || '').toLowerCase();
     const lastCat = await resolveEffectiveCategory(lastDom, lastChunk.appName || null);
-    const lastCheck = isContentAlignedWithGoal(lastChunk.title || '', lastDom, lastCat, intention, lastChunk.url || '', feedbackContext);
-    if (lastCheck.aligned) {
+    lastChunkCheck = isContentAlignedWithGoal(lastChunk.title || '', lastDom, lastCat, intention, lastChunk.url || '', feedbackContext);
+    if ((lastChunk.durationSeconds || 0) >= 15 && lastChunkCheck.aligned) {
       return {
         status: 'focused',
         severity: 'gentle',
@@ -1142,8 +1143,12 @@ export async function evaluateWithLocalSemantic(payload) {
     }
   }
 
-  // Tier 1: Hard Distraction Trigger (>= 15s and >= 30% of window, or >= 10s if >= 80%)
-  const hardNudgeWarranted = (hardDuration >= 15 && hardRatio >= 0.3) || (hardDuration >= 10 && hardRatio >= 0.8);
+  // Tier 1: Hard Distraction Trigger (>= 15s & >= 30% of window, >= 10s & >= 80%, OR currently active hard distraction >= 25s)
+  const isTrailingHardDistraction = Boolean(lastChunkCheck && !lastChunkCheck.aligned && lastChunkCheck.driftType !== 'gentle');
+  const hardNudgeWarranted =
+    (hardDuration >= 15 && hardRatio >= 0.3) ||
+    (hardDuration >= 10 && hardRatio >= 0.8) ||
+    (isTrailingHardDistraction && hardDuration >= 25);
   if (hardNudgeWarranted) {
     const culprit = pickTopCulprit(hardMap);
     const sanitizedTitle = cleanContentTitle(culprit.title, culprit.domain);

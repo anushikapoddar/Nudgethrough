@@ -255,7 +255,8 @@ export async function evaluateHeartbeat(isManualTrigger = false) {
   }
 
   const sessionElapsedMs = Math.max(0, now - session.startTime);
-  const lookbackMs = Math.max(5 * 60 * 1000, sessionElapsedMs);
+  // Keep evaluation window scoped to recent 3 minutes (never diluted by 20-200m of prior focus work)
+  const lookbackMs = Math.max(1000, Math.min(sessionElapsedMs, 3 * 60 * 1000));
   let timelineChunks = await getRecentTimelineChunks(lookbackMs);
 
   // Live Alignment Check: Inspect the foreground active tab
@@ -414,6 +415,15 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
     const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
     activeTab = tab || null;
   } catch {}
+  const distractingTabId = getLastDistractingTabId();
+  if ((!activeTab || !activeTab.url || activeTab.url.startsWith('chrome://')) && distractingTabId) {
+    try {
+      const fallbackTab = await chrome.tabs.get(distractingTabId);
+      if (fallbackTab && fallbackTab.active) {
+        activeTab = fallbackTab;
+      }
+    } catch {}
+  }
 
   const targetDomain = aiDecision.flagged_domain || (activeTab && activeTab.url ? extractDomain(activeTab.url) : '') || '';
   const targetTitle = aiDecision.flagged_title || (activeTab ? activeTab.title : '') || '';
@@ -1013,7 +1023,7 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
         console.log(`[NudgeThrough] 🎯 In-Page Focus Alert (Stage ${deck.stage}/20 • ${deck.styleId}) delivered onto Tab ID: ${activeTab.id}`);
       }
     } catch (injectErr) {
-      console.debug('[NudgeThrough] In-tab nudge injection notice:', injectErr.message);
+      console.warn('[NudgeThrough] In-tab nudge injection failed, falling back to desktop alert:', injectErr.message);
     }
   }
 

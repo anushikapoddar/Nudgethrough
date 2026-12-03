@@ -636,7 +636,24 @@ async function runTests() {
   await clearLastDebrief();
   console.log('  ✅ Passed!');
 
-  console.log('\n🎉 ALL TESTS (INCLUDING MILESTONE 40 TEMPTATION RESISTANCE LOOP) PASSED SUCCESSFULLY!');
+  // Test 21: Trailing Hard Distraction After Long Productive Stretch (Fixes long-session dilution)
+  console.log('\nTest 21: Trailing hard distraction on Instagram triggers nudge even after long aligned work');
+  const trailingInstagramDecision = await evaluateWithLocalSemantic({
+    intention: 'reach out to founders',
+    remainingMinutes: 175,
+    targetDurationMinutes: 200,
+    timelineChunks: [
+      { domain: 'linkedin.com', title: 'Founder Profile | LinkedIn', durationSeconds: 150 },
+      { domain: 'instagram.com', title: 'Instagram', durationSeconds: 30 }
+    ]
+  });
+  assert.strictEqual(trailingInstagramDecision.status, 'distracted');
+  assert.strictEqual(trailingInstagramDecision.severity, 'hard');
+  assert.strictEqual(trailingInstagramDecision.nudge_warranted, true, 'Active 30s Instagram trailing chunk MUST nudge despite prior 150s LinkedIn stretch');
+  assert.strictEqual(trailingInstagramDecision.flagged_domain, 'instagram.com');
+  console.log('  ✅ Passed!');
+
+  console.log('\n🎉 ALL TESTS (INCLUDING TRAILING HARD DISTRACTION FIX) PASSED SUCCESSFULLY!');
 }
 
 runTests().catch(err => {
