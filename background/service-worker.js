@@ -51,6 +51,7 @@ console.log('[NudgeThrough] Background service worker initialized with Timeline 
 const FOCUS_ALARM_NAME = 'focus-eval-alarm';
 const SESSION_END_ALARM_NAME = 'focus-session-completed-alarm';
 const REACTIVE_DRIFT_ALARM_NAME = 'focus-reactive-drift-alarm';
+const USAGE_CHECKPOINT_ALARM_NAME = 'nudgethrough-usage-checkpoint';
 const EVALUATION_INTERVAL_MINUTES = 1; // 1-minute responsive evaluation cycle
 const NUDGE_COOLDOWN_MS = 60 * 1000; // 1-minute cooldown between desktop notifications
 let lastNudgeTime = 0;
@@ -113,21 +114,43 @@ globalThis.testNotification = () => {
 // 60 seconds detection interval supported by Chrome
 chrome.idle.setDetectionInterval(60);
 
-// Initialize badge on startup
-updateToolbarBadge();
+/**
+ * Shared helper to record a validated browsing stretch into storage & timeline.
+ */
+async function persistCompletedStretch(stretch) {
+  if (!stretch) return;
+  await recordDomainUsage(stretch.domain, stretch.durationSeconds, stretch.start);
+  await logTimelineChunk(stretch);
+  await updateToolbarBadge();
+}
 
-// Ensure state and alarms exist across worker restarts
-(async () => {
+/**
+ * Single startup rehydration gate so listeners cannot read or flush pre-sleep stale state.
+ */
+const startupReady = (async () => {
   try {
     await rehydrateTrackerSession();
 
-    // Re-synchronize with live active tab if available
+    // Ensure 1-minute usage checkpoint alarm is registered
     try {
-      const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-      if (activeTab && activeTab.url) {
-        await handleTab(activeTab);
+      const existingCheckpoint = await chrome.alarms.get(USAGE_CHECKPOINT_ALARM_NAME);
+      if (!existingCheckpoint) {
+        chrome.alarms.create(USAGE_CHECKPOINT_ALARM_NAME, { delayInMinutes: 1, periodInMinutes: 1 });
       }
     } catch {}
+
+    // Re-synchronize with live active tab only if Chrome is awake & active
+    try {
+      const idleState = await chrome.idle.queryState(60);
+      if (idleState === 'active') {
+        const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+        if (activeTab && activeTab.url) {
+          await handleTab(activeTab);
+        }
+      }
+    } catch {}
+
+    await updateToolbarBadge();
 
     const active = await getActiveFocusSession();
     if (active && Date.now() < active.endTime) {
@@ -187,10 +210,7 @@ export async function evaluateHeartbeat(isManualTrigger = false) {
     return null;
   }
 
-  // Ensure tracker state is rehydrated if service worker just woke up
-  if (!getCurrentSession()) {
-    await rehydrateTrackerSession();
-  }
+  await startupReady;
 
   // Inspect live active tab
   let activeTab = null;
@@ -207,7 +227,7 @@ export async function evaluateHeartbeat(isManualTrigger = false) {
   // Flush in-flight time for current tab so latest seconds are accounted for
   const inFlight = flushCurrentSession();
   if (inFlight) {
-    await recordDomainUsage(inFlight.domain, inFlight.durationSeconds);
+    await recordDomainUsage(inFlight.domain, inFlight.durationSeconds, inFlight.start);
     await logTimelineChunk(inFlight);
   }
 
@@ -696,6 +716,32 @@ chrome.notifications.onClicked.addListener(async (notifId) => {
  * Listener for Chrome Alarms
  */
 chrome.alarms.onAlarm.addListener(async (alarm) => {
+  await startupReady;
+
+  if (alarm.name === USAGE_CHECKPOINT_ALARM_NAME) {
+    try {
+      const idleState = await chrome.idle.queryState(90);
+      if (idleState !== 'active') {
+        const paused = pauseTracking();
+        await persistCompletedStretch(paused);
+        return;
+      }
+
+      const lastWin = await chrome.windows.getLastFocused();
+      if (!lastWin || !lastWin.focused) {
+        const paused = pauseTracking();
+        await persistCompletedStretch(paused);
+        return;
+      }
+
+      const inFlight = flushCurrentSession();
+      await persistCompletedStretch(inFlight);
+    } catch (err) {
+      console.debug('[NudgeThrough] Usage checkpoint notice:', err);
+    }
+    return;
+  }
+
   if (alarm.name === FOCUS_ALARM_NAME || alarm.name === REACTIVE_DRIFT_ALARM_NAME) {
     console.log(`[NudgeThrough] ⏰ Focus evaluation alarm triggered (${alarm.name}).`);
     await evaluateHeartbeat(false);
@@ -738,6 +784,7 @@ export async function updateToolbarBadge() {
  * Handle Tab Activation
  */
 chrome.tabs.onActivated.addListener(async (activeInfo) => {
+  await startupReady;
   try {
     const tab = await chrome.tabs.get(activeInfo.tabId);
     await handleTab(tab);
@@ -750,14 +797,11 @@ chrome.tabs.onActivated.addListener(async (activeInfo) => {
  * Handle URL Navigation within active tab
  */
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+  await startupReady;
   if (tab.active) {
     if (changeInfo.title) {
       const completed = updateCurrentTabTitle(tabId, changeInfo.title);
-      if (completed) {
-        await recordDomainUsage(completed.domain, completed.durationSeconds);
-        await logTimelineChunk(completed);
-        await updateToolbarBadge();
-      }
+      await persistCompletedStretch(completed);
       await handleTab(tab);
     } else if (changeInfo.url) {
       await handleTab(tab);
@@ -769,14 +813,11 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
  * Handle Tab Closure
  */
 chrome.tabs.onRemoved.addListener(async (tabId, removeInfo) => {
+  await startupReady;
   if (isCurrentTab(tabId) || removeInfo.isWindowClosing) {
     console.log(`[NudgeThrough] ❌ Active tab closed (Tab ID: ${tabId}). Finalizing session.`);
     const completedSession = pauseTracking();
-    if (completedSession) {
-      await recordDomainUsage(completedSession.domain, completedSession.durationSeconds);
-      await logTimelineChunk(completedSession);
-      await updateToolbarBadge();
-    }
+    await persistCompletedStretch(completedSession);
 
     if (!removeInfo.isWindowClosing) {
       try {
@@ -795,14 +836,11 @@ chrome.tabs.onRemoved.addListener(async (tabId, removeInfo) => {
  * Handle Window Focus Changes
  */
 chrome.windows.onFocusChanged.addListener(async (windowId) => {
+  await startupReady;
   if (windowId === chrome.windows.WINDOW_ID_NONE) {
     console.log('[NudgeThrough] 🪟 Chrome window lost focus (user left browser).');
     const completedSession = pauseTracking();
-    if (completedSession) {
-      await recordDomainUsage(completedSession.domain, completedSession.durationSeconds);
-      await logTimelineChunk(completedSession);
-      await updateToolbarBadge();
-    }
+    await persistCompletedStretch(completedSession);
   } else {
     try {
       const [activeTab] = await chrome.tabs.query({ active: true, windowId });
@@ -820,16 +858,13 @@ chrome.windows.onFocusChanged.addListener(async (windowId) => {
  * Handle Idle State Changes
  */
 chrome.idle.onStateChanged.addListener(async (newState) => {
+  await startupReady;
   console.log(`[NudgeThrough] 🕒 Idle state changed to: "${newState}"`);
 
   if (newState === 'idle' || newState === 'locked') {
     console.log('[NudgeThrough] 💤 User is idle or screen locked. Pausing tracking.');
     const completedSession = pauseTracking();
-    if (completedSession) {
-      await recordDomainUsage(completedSession.domain, completedSession.durationSeconds);
-      await logTimelineChunk(completedSession);
-      await updateToolbarBadge();
-    }
+    await persistCompletedStretch(completedSession);
   } else if (newState === 'active') {
     console.log('[NudgeThrough] ⚡️ User active again. Resuming tracking on current tab.');
     try {
@@ -849,10 +884,7 @@ chrome.idle.onStateChanged.addListener(async (newState) => {
 chrome.runtime.onSuspend.addListener(async () => {
   console.log('[NudgeThrough] 🛑 Service worker suspending / browser quitting. Flushing in-flight session.');
   const inFlight = flushCurrentSession();
-  if (inFlight) {
-    await recordDomainUsage(inFlight.domain, inFlight.durationSeconds);
-    await logTimelineChunk(inFlight);
-  }
+  await persistCompletedStretch(inFlight);
 });
 
 /**
@@ -862,9 +894,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === 'GET_LIVE_USAGE') {
     (async () => {
       try {
+        await startupReady;
         const inFlight = flushCurrentSession();
         if (inFlight) {
-          await recordDomainUsage(inFlight.domain, inFlight.durationSeconds);
+          await recordDomainUsage(inFlight.domain, inFlight.durationSeconds, inFlight.start);
         }
 
         await updateToolbarBadge();
@@ -1203,12 +1236,7 @@ async function handleTab(tab) {
 
   const title = tab && tab.title ? tab.title : '';
   const completedSession = transitionToDomain(domain, tabId, title);
-
-  if (completedSession) {
-    await recordDomainUsage(completedSession.domain, completedSession.durationSeconds);
-    await logTimelineChunk(completedSession);
-    await updateToolbarBadge();
-  }
+  await persistCompletedStretch(completedSession);
 
   // Reactive drift watchdog & in-flight trigger during active focus sessions
   try {

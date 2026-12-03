@@ -99,18 +99,26 @@ export async function mergeEarlyMorningData(oldCutoff, newCutoff) {
 }
 
 /**
+ * Returns the logical date key for any timestamp based on the user's cutoff hour.
+ * @param {number} timestampMs
+ * @param {number} cutoff
+ * @returns {string}
+ */
+export function getLogicalDateKeyForTimestamp(timestampMs, cutoff) {
+  const d = new Date(timestampMs);
+  if (d.getHours() < cutoff) {
+    d.setDate(d.getDate() - 1);
+  }
+  return getCalendarDateKey(d);
+}
+
+/**
  * Returns the logical date key based on user's cutoff hour.
  * @returns {Promise<string>}
  */
 export async function getTodayKey() {
   const cutoff = await getCutoffHour();
-  const now = new Date();
-
-  if (now.getHours() < cutoff) {
-    now.setDate(now.getDate() - 1);
-  }
-
-  return getCalendarDateKey(now);
+  return getLogicalDateKeyForTimestamp(Date.now(), cutoff);
 }
 
 /**
@@ -129,28 +137,61 @@ export async function getTodayUsage() {
 }
 
 /**
- * Atomically increments the active duration for a given domain today.
+ * Increments a specific daily bucket key atomically.
+ */
+async function incrementUsageBucket(key, domain, seconds) {
+  if (!key || !domain || seconds <= 0) return 0;
+  const result = await chrome.storage.local.get(key);
+  const bucket = result[key] || {};
+  const updatedTotal = (bucket[domain] || 0) + seconds;
+  bucket[domain] = updatedTotal;
+  await chrome.storage.local.set({ [key]: bucket });
+  console.log(
+    `[NudgeThrough] 💾 Saved +${seconds}s to "${domain}". Total today (${key}): ${updatedTotal}s (${formatDuration(updatedTotal)})`
+  );
+  return updatedTotal;
+}
+
+/**
+ * Atomically increments active duration for a domain, splitting across the cutoff hour
+ * boundary when a stretch spans from before cutoff (e.g. 2:59 AM) into after cutoff (3:01 AM).
+ * 
  * @param {string} domain 
  * @param {number} durationSeconds 
+ * @param {number | null} [startTimestamp=null]
  * @returns {Promise<number>}
  */
-export async function recordDomainUsage(domain, durationSeconds) {
+export async function recordDomainUsage(domain, durationSeconds, startTimestamp = null) {
   if (!domain || durationSeconds <= 0) return 0;
 
-  const key = await getTodayKey();
-
   try {
-    const currentData = await getTodayUsage();
-    const updatedTotal = (currentData[domain] || 0) + durationSeconds;
-    currentData[domain] = updatedTotal;
+    const cutoff = await getCutoffHour();
+    const endMs = startTimestamp ? (startTimestamp + durationSeconds * 1000) : Date.now();
+    const endKey = getLogicalDateKeyForTimestamp(endMs, cutoff);
 
-    await chrome.storage.local.set({ [key]: currentData });
+    if (startTimestamp && startTimestamp < endMs) {
+      const startKey = getLogicalDateKeyForTimestamp(startTimestamp, cutoff);
+      if (startKey !== endKey) {
+        const boundary = new Date(endMs);
+        boundary.setHours(cutoff, 0, 0, 0);
+        if (boundary.getTime() > endMs) {
+          boundary.setDate(boundary.getDate() - 1);
+        }
+        const boundaryMs = boundary.getTime();
+        const beforeSeconds = Math.max(0, Math.min(durationSeconds, Math.round((boundaryMs - startTimestamp) / 1000)));
+        const afterSeconds = Math.max(0, durationSeconds - beforeSeconds);
 
-    console.log(
-      `[NudgeThrough] 💾 Saved +${durationSeconds}s to "${domain}". Total today (${key}): ${updatedTotal}s (${formatDuration(updatedTotal)})`
-    );
+        if (beforeSeconds > 0) {
+          await incrementUsageBucket(startKey, domain, beforeSeconds);
+        }
+        if (afterSeconds > 0) {
+          return await incrementUsageBucket(endKey, domain, afterSeconds);
+        }
+        return 0;
+      }
+    }
 
-    return updatedTotal;
+    return await incrementUsageBucket(endKey, domain, durationSeconds);
   } catch (error) {
     console.error('[NudgeThrough] Failed to record domain usage:', error);
     return 0;

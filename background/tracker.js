@@ -7,14 +7,43 @@
  * @typedef {Object} ActiveSession
  * @property {string} domain
  * @property {number} startTime - Unix timestamp in ms (Date.now())
+ * @property {number} lastActiveAt - Last verified active timestamp in ms
  * @property {number | null} tabId - Chrome Tab ID being tracked
  * @property {string} title - Page or video title (e.g. "Bridgerton | Official Trailer - YouTube")
  */
+
+/** Maximum valid un-flushed stretch (5 minutes). Anything larger indicates OS sleep or browser suspension. */
+export const MAX_UNFLUSHED_SESSION_SECONDS = 300;
 
 /** @type {ActiveSession | null} */
 let currentSession = null;
 
 const TRACKER_SESSION_STORAGE_KEY = 'active_tracker_session';
+
+/**
+ * Computes a validated completed stretch, rejecting overnight sleep or browser suspension gaps.
+ */
+function buildValidatedStretch(session, endMs) {
+  if (!session || !session.domain) return null;
+  const elapsedMs = endMs - session.startTime;
+  const durationSeconds = Math.round(elapsedMs / 1000);
+  if (durationSeconds < 1) return null;
+
+  if (durationSeconds > MAX_UNFLUSHED_SESSION_SECONDS) {
+    console.warn(
+      `[NudgeThrough] Discarded stale sleep/suspend gap (${durationSeconds}s) for "${session.domain}".`
+    );
+    return null;
+  }
+
+  return {
+    domain: session.domain,
+    title: session.title || '',
+    durationSeconds,
+    start: session.startTime,
+    end: endMs
+  };
+}
 
 /**
  * Persists active session state to storage to survive Service Worker terminations.
@@ -35,13 +64,25 @@ function persistTrackerSession() {
 
 /**
  * Rehydrates tracker session from storage when Service Worker wakes up.
+ * Automatically discards stale sessions left behind after OS sleep or overnight browser close.
  */
-export async function rehydrateTrackerSession() {
+export async function rehydrateTrackerSession(nowMs = Date.now()) {
   try {
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
       const res = await chrome.storage.local.get(TRACKER_SESSION_STORAGE_KEY);
-      if (res && res[TRACKER_SESSION_STORAGE_KEY]) {
-        currentSession = res[TRACKER_SESSION_STORAGE_KEY];
+      const stored = res && res[TRACKER_SESSION_STORAGE_KEY];
+      if (stored && stored.domain) {
+        const lastVerified = stored.lastActiveAt || stored.startTime;
+        const gapSeconds = Math.round((nowMs - lastVerified) / 1000);
+        if (gapSeconds > MAX_UNFLUSHED_SESSION_SECONDS) {
+          console.warn(
+            `[NudgeThrough] Discarded stale pre-sleep tracker session for "${stored.domain}" (${gapSeconds}s old).`
+          );
+          currentSession = null;
+          await chrome.storage.local.remove(TRACKER_SESSION_STORAGE_KEY);
+        } else {
+          currentSession = stored;
+        }
       }
     }
   } catch (err) {
@@ -108,20 +149,11 @@ export function updateCurrentTabTitle(tabId, title) {
 
   // If title changed meaningfully from an existing specific title to a new title:
   if (currentSession.title && currentSession.title !== title && !isGeneric(currentSession.title)) {
-    const elapsedMs = now - currentSession.startTime;
-    const durationSeconds = Math.round(elapsedMs / 1000);
-    if (durationSeconds >= 1) {
-      completedSession = {
-        domain: currentSession.domain,
-        title: currentSession.title,
-        durationSeconds,
-        start: currentSession.startTime,
-        end: now
-      };
-    }
+    completedSession = buildValidatedStretch(currentSession, now);
     currentSession.startTime = now;
   }
 
+  currentSession.lastActiveAt = now;
   currentSession.title = title;
   persistTrackerSession();
   return completedSession;
@@ -144,47 +176,32 @@ export function transitionToDomain(newDomain, tabId = null, title = '') {
   if (currentSession && currentSession.domain === newDomain && currentSession.tabId === tabId) {
     const isGeneric = (t) => !t || t === 'YouTube' || t === 'Instagram' || t === 'Reddit' || t === 'X';
     if (title && currentSession.title && currentSession.title !== title && !isGeneric(currentSession.title)) {
-      const elapsedMs = now - currentSession.startTime;
-      const durationSeconds = Math.round(elapsedMs / 1000);
-      if (durationSeconds >= 1) {
-        completedSession = {
-          domain: currentSession.domain,
-          title: currentSession.title,
-          durationSeconds,
-          start: currentSession.startTime,
-          end: now
-        };
-      }
+      completedSession = buildValidatedStretch(currentSession, now);
       currentSession.startTime = now;
+      currentSession.lastActiveAt = now;
       currentSession.title = title;
       persistTrackerSession();
       return completedSession;
     }
 
+    // Also guard against a stale un-flushed startTime even when returning to same tab
+    if (Math.round((now - currentSession.startTime) / 1000) > MAX_UNFLUSHED_SESSION_SECONDS) {
+      currentSession.startTime = now;
+    }
+    currentSession.lastActiveAt = now;
     if (title) {
       currentSession.title = title;
-      persistTrackerSession();
     }
+    persistTrackerSession();
     return null;
   }
 
   // 1. If we were currently tracking a domain, finalize the session
   if (currentSession && currentSession.domain) {
-    const elapsedMs = now - currentSession.startTime;
-    const durationSeconds = Math.round(elapsedMs / 1000);
-
-    // Only record sessions that lasted at least 1 second to eliminate switch noise
-    if (durationSeconds >= 1) {
-      completedSession = {
-        domain: currentSession.domain,
-        title: currentSession.title || '',
-        durationSeconds,
-        start: currentSession.startTime,
-        end: now
-      };
-
+    completedSession = buildValidatedStretch(currentSession, now);
+    if (completedSession) {
       console.log(
-        `[NudgeThrough] ⏱️ Left ${currentSession.domain}${currentSession.title ? ` ("${currentSession.title}")` : ''} — Active Duration: ${durationSeconds}s (${formatDuration(durationSeconds)})`
+        `[NudgeThrough] ⏱️ Left ${completedSession.domain}${completedSession.title ? ` ("${completedSession.title}")` : ''} — Active Duration: ${completedSession.durationSeconds}s (${formatDuration(completedSession.durationSeconds)})`
       );
     }
   }
@@ -194,6 +211,7 @@ export function transitionToDomain(newDomain, tabId = null, title = '') {
     currentSession = {
       domain: newDomain,
       startTime: now,
+      lastActiveAt: now,
       tabId: tabId || null,
       title: title || ''
     };
@@ -229,23 +247,13 @@ export function flushCurrentSession() {
   }
 
   const now = Date.now();
-  const elapsedMs = now - currentSession.startTime;
-  const durationSeconds = Math.round(elapsedMs / 1000);
+  const flushed = buildValidatedStretch(currentSession, now);
 
-  if (durationSeconds >= 1) {
-    const flushed = {
-      domain: currentSession.domain,
-      title: currentSession.title || '',
-      durationSeconds,
-      start: currentSession.startTime,
-      end: now
-    };
-    currentSession.startTime = now;
-    persistTrackerSession();
-    return flushed;
-  }
+  currentSession.startTime = now;
+  currentSession.lastActiveAt = now;
+  persistTrackerSession();
 
-  return null;
+  return flushed;
 }
 
 /**
@@ -253,7 +261,9 @@ export function flushCurrentSession() {
  */
 export function resetCurrentSessionTimer() {
   if (currentSession) {
-    currentSession.startTime = Date.now();
+    const now = Date.now();
+    currentSession.startTime = now;
+    currentSession.lastActiveAt = now;
     persistTrackerSession();
   }
 }
