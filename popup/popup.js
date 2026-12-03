@@ -421,6 +421,7 @@ async function updateFocusUI() {
   const debriefFocusedEl = document.getElementById('debrief-focused-time');
   const debriefDistractedEl = document.getElementById('debrief-distracted-time');
   const debriefDurationEl = document.getElementById('debrief-duration');
+  const debriefResistedEl = document.getElementById('debrief-resisted-count');
   const debriefFeedbackEl = document.getElementById('debrief-feedback');
 
   if (!launcherEl || !activeCardEl || !debriefCardEl) return;
@@ -485,6 +486,7 @@ async function updateFocusUI() {
       if (debriefFocusedEl) debriefFocusedEl.textContent = `${debrief.focusedMinutes || 0}m`;
       if (debriefDistractedEl) debriefDistractedEl.textContent = `${debrief.distractedMinutes || 0}m`;
       if (debriefDurationEl) debriefDurationEl.textContent = `${debrief.actualDurationMinutes || 1}m`;
+      if (debriefResistedEl) debriefResistedEl.textContent = `${debrief.temptationsResisted || 0}`;
       if (debriefFeedbackEl) debriefFeedbackEl.textContent = debrief.debriefFeedback || 'Great work!';
       console.log('[NudgeThrough] 📊 Displaying Session Debrief Card:', debrief);
       return;

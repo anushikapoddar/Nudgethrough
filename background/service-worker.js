@@ -1265,12 +1265,12 @@ export async function deliverSessionEndDebrief(debrief) {
 
                 <div style="
                   display: grid;
-                  grid-template-columns: repeat(3, 1fr);
-                  gap: 8px;
+                  grid-template-columns: repeat(4, 1fr);
+                  gap: 6px;
                   background: rgba(255, 255, 255, 0.04);
                   border: 1px solid rgba(255, 255, 255, 0.08);
                   border-radius: 10px;
-                  padding: 10px 12px;
+                  padding: 10px 8px;
                   text-align: center;
                 ">
                   <div>
@@ -1284,6 +1284,10 @@ export async function deliverSessionEndDebrief(debrief) {
                   <div>
                     <div id="nudgethrough-stat-distracted" style="font-size: 14px; font-weight: 700; color: #f87171;"></div>
                     <div style="font-size: 10px; color: #8b949e; margin-top: 2px;">Detours</div>
+                  </div>
+                  <div>
+                    <div id="nudgethrough-stat-resisted" style="font-size: 14px; font-weight: 700; color: #2dd4bf;"></div>
+                    <div style="font-size: 10px; color: #8b949e; margin-top: 2px;">Resisted</div>
                   </div>
                 </div>
 
@@ -1321,6 +1325,7 @@ export async function deliverSessionEndDebrief(debrief) {
             card.querySelector('#nudgethrough-stat-duration').textContent = `${summary.targetDurationMinutes}m`;
             card.querySelector('#nudgethrough-stat-focused').textContent = `${summary.focusedMinutes}m`;
             card.querySelector('#nudgethrough-stat-distracted').textContent = `${summary.distractedMinutes}m`;
+            card.querySelector('#nudgethrough-stat-resisted').textContent = `${summary.temptationsResisted}`;
 
             document.body.appendChild(card);
 
@@ -1343,6 +1348,7 @@ export async function deliverSessionEndDebrief(debrief) {
             targetDurationMinutes: debrief.targetDurationMinutes || debrief.actualDurationMinutes || 25,
             focusedMinutes: debrief.focusedMinutes || 0,
             distractedMinutes: debrief.distractedMinutes || 0,
+            temptationsResisted: debrief.temptationsResisted || 0,
             debriefFeedback: debrief.debriefFeedback || 'Great focus session!'
           }]
         });
@@ -1355,11 +1361,14 @@ export async function deliverSessionEndDebrief(debrief) {
   }
 
   if (deliveryMode === 'desktop' || deliveryMode === 'both' || !inPageShown) {
+    const resistedNote = debrief.temptationsResisted > 0
+      ? ` Resisted ${debrief.temptationsResisted} distraction${debrief.temptationsResisted === 1 ? '' : 's'}.`
+      : '';
     await createDesktopNotification(`${DEBRIEF_NOTIF_PREFIX}${Date.now()}`, {
       type: 'basic',
       iconUrl: ICON_128_URL,
       title: `Session Complete (${debrief.focusScore || 100}% Flow) • NudgeThrough`,
-      message: `"${debrief.intention}" finished! ${debrief.focusedMinutes || 0}m focused. ${debrief.debriefFeedback || ''}`,
+      message: `"${debrief.intention}" finished! ${debrief.focusedMinutes || 0}m focused.${resistedNote} ${debrief.debriefFeedback || ''}`,
       priority: 2,
       requireInteraction: true,
       buttons: [{ title: 'Repeat Block' }]
@@ -1611,24 +1620,28 @@ async function executeBackToWorkAndCloseDistraction(notifId, options = {}) {
     console.debug('[NudgeThrough] Distracting tab close notice:', err.message);
   }
 
-  // Record strike closure & activate temporary cooldown unless simply obeying an existing Cooldown Shield
+  // Record strike closure & cooldown or cooldown turn-away resistance (Milestones 36, 38, 40)
+  let updatedSession = null;
   if (!options.fromCooldownShield) {
     lastNudgeTime = 0;
-    await recordFocusNudgeEvent({ domain: closedDomain, action: 'closed' });
+    updatedSession = await recordFocusNudgeEvent({ domain: closedDomain, action: 'closed' });
     if (closedDomain) {
       await activateDomainCooldown(closedDomain);
     }
+  } else {
+    updatedSession = await recordFocusNudgeEvent({ domain: closedDomain, action: 'resisted' });
   }
 
-  // 2. Focus and switch back to the work tab
+  // 2. Focus and switch back to the work tab, then show brief non-blocking Momentum Bridge
+  let refocusedTab = null;
   if (workTabId) {
     try {
       const tab = await chrome.tabs.get(workTabId);
       if (tab) {
         await chrome.tabs.update(workTabId, { active: true });
         await chrome.windows.update(tab.windowId, { focused: true });
+        refocusedTab = tab;
         console.log(`[NudgeThrough] 🎯 Refocused back to work tab: ${tab.url}`);
-        return;
       }
     } catch {
       console.debug('[NudgeThrough] Previous work tab was closed or invalid.');
@@ -1636,18 +1649,112 @@ async function executeBackToWorkAndCloseDistraction(notifId, options = {}) {
   }
 
   // 3. Fallback: Focus first non-distraction tab in current window
-  try {
-    const tabs = await chrome.tabs.query({ currentWindow: true });
-    const nonDistraction = tabs.find(t => {
-      const d = extractDomain(t.url || '');
-      return d && !DISTRACTION_SET.has(d) && !d.startsWith('chrome://');
-    });
-    if (nonDistraction) {
-      await chrome.tabs.update(nonDistraction.id, { active: true });
-      console.log(`[NudgeThrough] 🎯 Switched back to open work tab: ${nonDistraction.url}`);
+  if (!refocusedTab) {
+    try {
+      const tabs = await chrome.tabs.query({ currentWindow: true });
+      const nonDistraction = tabs.find(t => {
+        const d = extractDomain(t.url || '');
+        return d && !DISTRACTION_SET.has(d) && !d.startsWith('chrome://');
+      });
+      if (nonDistraction) {
+        await chrome.tabs.update(nonDistraction.id, { active: true });
+        refocusedTab = nonDistraction;
+        console.log(`[NudgeThrough] 🎯 Switched back to open work tab: ${nonDistraction.url}`);
+      }
+    } catch (err) {
+      console.debug('[NudgeThrough] Tab refocus fallback error:', err);
     }
+  }
+
+  if (refocusedTab && updatedSession) {
+    await deliverMomentumBridgeBanner(refocusedTab, updatedSession);
+  }
+}
+
+/**
+ * Shows a subtle non-blocking Momentum Bridge toast on the work tab after resisting a distraction (Milestone 40).
+ * Auto-dismisses in 5s and never intercepts clicks/typing underneath.
+ */
+async function deliverMomentumBridgeBanner(tab, session) {
+  if (!tab?.id || !tab?.url || tab.url.startsWith('chrome://') || tab.url.startsWith('chrome-extension://')) {
+    return;
+  }
+
+  const deliveryMode = await getNudgeDeliveryMode().catch(() => 'in_page');
+  if (deliveryMode === 'desktop') return;
+
+  const resistedCount = session.temptationsResisted || 0;
+  if (resistedCount <= 0) return;
+
+  const stage = computeAdaptiveStrikeStage(session, session.lastNudgedDomain || '', 'hard');
+  const showBreather = stage >= 6 || resistedCount >= 2;
+  const badgeText = showBreather ? 'Reset & Back in Flow' : 'Momentum Saved';
+  const countLabel = `${resistedCount} temptation${resistedCount === 1 ? '' : 's'} resisted`;
+  const subLabel = showBreather
+    ? `Inhale slowly for 3s, then dive back into "${session.intention || 'Focused Work'}".`
+    : `Back on "${session.intention || 'Focused Work'}".`;
+
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: (badge, count, detail, useBreather) => {
+        document.getElementById('nudgethrough-momentum-bridge')?.remove();
+        const bridge = document.createElement('div');
+        bridge.id = 'nudgethrough-momentum-bridge';
+        bridge.innerHTML = `
+          <div style="
+            position: fixed;
+            bottom: 22px;
+            right: 22px;
+            z-index: 2147483646;
+            pointer-events: none;
+            width: 320px;
+            background: rgba(13, 17, 23, 0.94);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(45, 212, 191, 0.4);
+            border-radius: 12px;
+            box-shadow: 0 12px 32px rgba(0,0,0,0.65), 0 0 18px rgba(45, 212, 191, 0.16);
+            padding: 12px 14px;
+            color: #f0f6fc;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            animation: ntBridgeIn 0.25s ease;
+          ">
+            <style>
+              @keyframes ntBridgeIn {
+                from { opacity: 0; transform: translateY(10px); }
+                to { opacity: 1; transform: translateY(0); }
+              }
+              @keyframes ntBreathBar {
+                0% { width: 15%; }
+                60% { width: 100%; }
+                100% { width: 15%; }
+              }
+            </style>
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px;">
+              <span id="nt-bridge-badge" style="font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.6px; color: #2dd4bf;"></span>
+              <span id="nt-bridge-count" style="font-size: 11px; font-weight: 700; color: #34d399;"></span>
+            </div>
+            <div id="nt-bridge-detail" style="font-size: 12px; color: #cbd5e1; line-height: 1.4;"></div>
+            <div id="nt-bridge-breath-wrap" style="display: none; height: 3px; background: rgba(255,255,255,0.08); border-radius: 999px; overflow: hidden; margin-top: 8px;">
+              <div style="height: 100%; background: linear-gradient(90deg, #2dd4bf, #6366f1); animation: ntBreathBar 4.5s ease-in-out;"></div>
+            </div>
+          </div>
+        `;
+        bridge.querySelector('#nt-bridge-badge').textContent = badge;
+        bridge.querySelector('#nt-bridge-count').textContent = count;
+        bridge.querySelector('#nt-bridge-detail').textContent = detail;
+        if (useBreather) {
+          bridge.querySelector('#nt-bridge-breath-wrap').style.display = 'block';
+        }
+        document.body.appendChild(bridge);
+        setTimeout(() => {
+          document.getElementById('nudgethrough-momentum-bridge')?.remove();
+        }, 5000);
+      },
+      args: [badgeText, countLabel, subLabel, showBreather]
+    });
   } catch (err) {
-    console.debug('[NudgeThrough] Tab refocus fallback error:', err);
+    console.debug('[NudgeThrough] Momentum bridge toast notice:', err.message);
   }
 }
 

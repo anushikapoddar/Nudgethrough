@@ -338,6 +338,7 @@ export async function startFocusSession(intention, durationMinutes = 25) {
     status: 'active',
     nudgeCount: 0,
     closedDistractionCount: 0,
+    temptationsResisted: 0,
     domainNudgeCounts: {},
     domainCooldowns: {},
     usedNudgeStyles: [],
@@ -407,8 +408,8 @@ export function computeAdaptiveStrikeStage(session, domain = '', severity = 'har
 }
 
 /**
- * Records nudge delivery or tab-closure strikes on the active focus session (Milestones 36 & 39).
- * @param {{ domain?: string, action?: 'nudge' | 'closed', style?: string }} params
+ * Records nudge delivery, tab-closure strikes, or shield turn-aways on the active focus session (Milestones 36, 39, 40).
+ * @param {{ domain?: string, action?: 'nudge' | 'closed' | 'resisted', style?: string }} params
  * @returns {Promise<Object | null>}
  */
 export async function recordFocusNudgeEvent({ domain = '', action = 'nudge', style = '' } = {}) {
@@ -431,6 +432,9 @@ export async function recordFocusNudgeEvent({ domain = '', action = 'nudge', sty
       }
     } else if (action === 'closed') {
       session.closedDistractionCount = (session.closedDistractionCount || 0) + 1;
+      session.temptationsResisted = (session.temptationsResisted || 0) + 1;
+    } else if (action === 'resisted') {
+      session.temptationsResisted = (session.temptationsResisted || 0) + 1;
     }
 
     await chrome.storage.local.set({ [FOCUS_SESSION_KEY]: session });
@@ -620,11 +624,15 @@ export async function endFocusSession(status = 'completed') {
     const focusedSeconds = Math.max(0, totalSessionSeconds - distractionSeconds);
     const focusScore = Math.max(10, Math.min(100, Math.round((focusedSeconds / totalSessionSeconds) * 100)));
 
+    const temptationsResisted = current.temptationsResisted ?? current.closedDistractionCount ?? 0;
     let debriefFeedback = 'Outstanding focus! You stayed locked in and crushed your goal.';
     if (focusScore < 60) {
       debriefFeedback = 'Challenging session with some drift. Take a quick breather and reset for your next block!';
     } else if (focusScore < 85) {
       debriefFeedback = 'Solid effort! You had a few quick detours but maintained good forward momentum.';
+    }
+    if (temptationsResisted > 0) {
+      debriefFeedback += ` You caught and resisted ${temptationsResisted} distraction${temptationsResisted === 1 ? '' : 's'} to stay on track.`;
     }
 
     const completed = {
@@ -634,6 +642,7 @@ export async function endFocusSession(status = 'completed') {
       actualDurationMinutes,
       focusedMinutes: Math.max(0, Math.round(focusedSeconds / 60)),
       distractedMinutes: Math.round(distractionSeconds / 60),
+      temptationsResisted,
       focusScore,
       debriefFeedback
     };

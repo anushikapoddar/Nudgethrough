@@ -615,7 +615,28 @@ async function runTests() {
   await clearLastDebrief();
   console.log('  ✅ Passed!');
 
-  console.log('\n🎉 ALL TESTS (INCLUDING MILESTONE 39 ANTI-HABITUATION ENGINE) PASSED SUCCESSFULLY!');
+  // Test 20: Milestone 40 - Temptations Resisted Loop & Debrief Proof
+  console.log('\nTest 20: Temptations Resisted Counter & Session Debrief Summary');
+  const resistSess = await startFocusSession('Write landing page copy', 25);
+  assert.strictEqual(resistSess.temptationsResisted, 0, 'Session starts with 0 temptations resisted');
+
+  await recordFocusNudgeEvent({ domain: 'instagram.com', action: 'closed' });
+  let afterClose = await getActiveFocusSession();
+  assert.strictEqual(afterClose.closedDistractionCount, 1);
+  assert.strictEqual(afterClose.temptationsResisted, 1, 'Closing distraction tab awards +1 temptation resisted');
+
+  await recordFocusNudgeEvent({ domain: 'instagram.com', action: 'resisted' });
+  let afterShield = await getActiveFocusSession();
+  assert.strictEqual(afterShield.closedDistractionCount, 1, 'Cooldown turn-away must not inflate closure count');
+  assert.strictEqual(afterShield.temptationsResisted, 2, 'Cooldown turn-away awards +1 temptation resisted');
+
+  const ms40Debrief = await endFocusSession('completed');
+  assert.strictEqual(ms40Debrief.temptationsResisted, 2, 'Debrief must carry final temptationsResisted total');
+  assert(/resisted 2 distractions/i.test(ms40Debrief.debriefFeedback), 'Debrief feedback should reinforce resisted count');
+  await clearLastDebrief();
+  console.log('  ✅ Passed!');
+
+  console.log('\n🎉 ALL TESTS (INCLUDING MILESTONE 40 TEMPTATION RESISTANCE LOOP) PASSED SUCCESSFULLY!');
 }
 
 runTests().catch(err => {
