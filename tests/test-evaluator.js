@@ -27,6 +27,9 @@ const {
   getGoalFeedbackMemory,
   saveGoalFeedback,
   startFocusSession,
+  endFocusSession,
+  getLastDebrief,
+  clearLastDebrief,
   recordFocusNudgeEvent,
   computeNudgeEscalationLevel
 } = await import('../background/storage.js');
@@ -495,7 +498,23 @@ async function runTests() {
   assert(/back on instagram\.com again/i.test(level3Msg), 'Level 3 copy must call out repeated return');
   console.log('  ✅ Passed!');
 
-  console.log('\n🎉 ALL TESTS (INCLUDING MILESTONE 36 PROGRESSIVE ESCALATION) PASSED SUCCESSFULLY!');
+  // Test 17: Milestone 37 - Focus Session Lifecycle & Debrief Sync
+  console.log('Test 17: Milestone 37 - Session completion generates debrief summary and dismiss clears cleanly');
+  const lifeSession = await startFocusSession('Reach out to founders', 5);
+  assert.strictEqual(lifeSession.intention, 'Reach out to founders');
+  assert.strictEqual(lifeSession.targetDurationMinutes, 5);
+
+  const completedDebrief = await endFocusSession('completed');
+  assert.strictEqual(completedDebrief.status, 'completed');
+  assert.strictEqual(typeof completedDebrief.focusScore, 'number');
+  assert(completedDebrief.debriefFeedback && completedDebrief.debriefFeedback.length > 0);
+  assert.strictEqual((await getLastDebrief()).sessionId, lifeSession.sessionId, 'Debrief should be persisted for display');
+
+  await clearLastDebrief();
+  assert.strictEqual(await getLastDebrief(), null, 'Dismissing debrief must clear storage');
+  console.log('  ✅ Passed!');
+
+  console.log('\n🎉 ALL TESTS (INCLUDING MILESTONE 37 SESSION LIFECYCLE) PASSED SUCCESSFULLY!');
 }
 
 runTests().catch(err => {

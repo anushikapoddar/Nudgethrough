@@ -59,6 +59,8 @@ const EVALUATION_INTERVAL_MINUTES = 1; // 1-minute responsive evaluation cycle
 const NUDGE_COOLDOWN_MS = 60 * 1000; // 1-minute cooldown between desktop notifications
 let lastNudgeTime = 0;
 const NOTIF_ID_PREFIX = 'nudgethrough_nudge_';
+const DEBRIEF_NOTIF_PREFIX = 'nudgethrough_debrief_';
+let lastCompletedSessionForRepeat = null;
 
 const ICON_128_URL = chrome.runtime.getURL('icons/icon-128.png');
 const ICON_48_URL = chrome.runtime.getURL('icons/icon-48.png');
@@ -77,6 +79,8 @@ globalThis.setAIConfig = setAIConfig;
 globalThis.testAIConnection = testAIConnection;
 globalThis.evaluateTimelineSession = evaluateTimelineSession;
 globalThis.deliverFocusNudge = deliverFocusNudge;
+globalThis.deliverSessionStartBanner = (session) => deliverSessionStartBanner(session);
+globalThis.deliverSessionEndDebrief = (debrief) => deliverSessionEndDebrief(debrief);
 globalThis.getLastDebrief = getLastDebrief;
 globalThis.clearLastDebrief = clearLastDebrief;
 globalThis.testNotification = () => {
@@ -156,10 +160,22 @@ const startupReady = (async () => {
     await updateToolbarBadge();
 
     const active = await getActiveFocusSession();
-    if (active && Date.now() < active.endTime) {
-      const existingAlarm = await chrome.alarms.get(FOCUS_ALARM_NAME);
-      if (!existingAlarm) {
-        await startHeartbeatAlarm();
+    if (active) {
+      if (Date.now() >= active.endTime) {
+        console.log('[NudgeThrough] 🏁 Active focus session expired across sleep. Concluding & showing debrief.');
+        await endFocusSession('completed').then(async (completed) => {
+          await stopHeartbeatAlarm();
+          if (completed) await deliverSessionEndDebrief(completed);
+        });
+      } else {
+        const existingAlarm = await chrome.alarms.get(FOCUS_ALARM_NAME);
+        if (!existingAlarm) {
+          await startHeartbeatAlarm();
+        }
+        const existingEndAlarm = await chrome.alarms.get(SESSION_END_ALARM_NAME);
+        if (!existingEndAlarm && active.endTime) {
+          chrome.alarms.create(SESSION_END_ALARM_NAME, { when: active.endTime });
+        }
       }
     }
   } catch (err) {
@@ -208,8 +224,7 @@ export async function evaluateHeartbeat(isManualTrigger = false) {
   const now = Date.now();
   if (now >= session.endTime) {
     console.log(`[NudgeThrough] 🏁 Focus session goal reached ("${session.intention}"). Ending session.`);
-    await endFocusSession('completed');
-    await stopHeartbeatAlarm();
+    await completeFocusSessionLifecycle('completed');
     return null;
   }
 
@@ -801,6 +816,343 @@ export async function deliverFocusNudge(aiDecision, isManualTrigger = false) {
 }
 
 /**
+ * Shared helper to show a lightweight desktop Chrome notification with 48px icon fallback.
+ */
+function createDesktopNotification(notifId, options) {
+  return new Promise((resolve) => {
+    chrome.notifications.create(notifId, options, (createdId) => {
+      if (chrome.runtime.lastError) {
+        chrome.notifications.create(notifId, { ...options, iconUrl: ICON_48_URL }, (retryId) => {
+          resolve(chrome.runtime.lastError ? false : Boolean(retryId));
+        });
+      } else {
+        resolve(Boolean(createdId));
+      }
+    });
+  });
+}
+
+/**
+ * Delivers an immediate on-page confirmation pill when a focus session starts (Milestone 37).
+ * Falls back cleanly to a desktop notification when on protected chrome:// pages or desktop-only mode.
+ */
+export async function deliverSessionStartBanner(session) {
+  if (!session) return false;
+
+  let deliveryMode = 'in_page';
+  try {
+    deliveryMode = await getNudgeDeliveryMode();
+  } catch {}
+
+  let inPageShown = false;
+  if (deliveryMode === 'in_page' || deliveryMode === 'both') {
+    try {
+      const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+      if (activeTab && activeTab.id && activeTab.url && !activeTab.url.startsWith('chrome://') && !activeTab.url.startsWith('chrome-extension://')) {
+        await chrome.scripting.executeScript({
+          target: { tabId: activeTab.id },
+          func: (goalText, mins) => {
+            const existing = document.getElementById('nudgethrough-lifecycle-banner');
+            if (existing) existing.remove();
+
+            const el = document.createElement('div');
+            el.id = 'nudgethrough-lifecycle-banner';
+            el.innerHTML = `
+              <div style="
+                position: fixed;
+                top: 20px;
+                right: 24px;
+                z-index: 2147483647;
+                background: rgba(13, 17, 23, 0.96);
+                backdrop-filter: blur(14px);
+                border: 1px solid rgba(99, 102, 241, 0.5);
+                border-radius: 12px;
+                box-shadow: 0 12px 36px rgba(0,0,0,0.8), 0 0 18px rgba(99, 102, 241, 0.25);
+                padding: 12px 16px;
+                display: flex;
+                align-items: center;
+                gap: 12px;
+                color: #f0f6fc;
+                font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+                max-width: 360px;
+                animation: nudgeStartSlide 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+              ">
+                <style>
+                  @keyframes nudgeStartSlide {
+                    from { transform: translateY(-16px); opacity: 0; }
+                    to { transform: translateY(0); opacity: 1; }
+                  }
+                </style>
+                <span style="width: 8px; height: 8px; border-radius: 50%; background: #34d399; box-shadow: 0 0 8px #34d399; flex-shrink: 0;"></span>
+                <div style="display: flex; flex-direction: column; gap: 2px; min-width: 0;">
+                  <div id="nudgethrough-start-title" style="font-size: 11px; font-weight: 700; color: #a5b4fc; text-transform: uppercase; letter-spacing: 0.5px;"></div>
+                  <div id="nudgethrough-start-goal" style="font-size: 13px; font-weight: 600; color: #f8fafc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"></div>
+                </div>
+              </div>
+            `;
+
+            el.querySelector('#nudgethrough-start-title').textContent = `Focus Active • ${mins}m`;
+            el.querySelector('#nudgethrough-start-goal').textContent = goalText || 'Stay locked in!';
+            document.body.appendChild(el);
+
+            setTimeout(() => {
+              const target = document.getElementById('nudgethrough-lifecycle-banner');
+              if (target) {
+                target.style.transition = 'opacity 0.3s ease';
+                target.style.opacity = '0';
+                setTimeout(() => target.remove(), 320);
+              }
+            }, 3500);
+          },
+          args: [session.intention || 'Focused Work', session.targetDurationMinutes || 25]
+        });
+        inPageShown = true;
+      }
+    } catch (err) {
+      console.debug('[NudgeThrough] Start banner injection notice:', err.message);
+    }
+  }
+
+  if (deliveryMode === 'desktop' || deliveryMode === 'both' || !inPageShown) {
+    await createDesktopNotification(`nudgethrough_start_${Date.now()}`, {
+      type: 'basic',
+      iconUrl: ICON_128_URL,
+      title: `Focus Active (${session.targetDurationMinutes || 25}m) • NudgeThrough`,
+      message: `Locked in on: "${session.intention}". Stay focused!`,
+      priority: 1
+    });
+  }
+
+  return true;
+}
+
+/**
+ * Delivers an unmissable Session Complete Debrief Card directly on the user's active tab
+ * with Flow Score, breakdown metrics, coach note, Repeat Session, and Dismiss (Milestone 37).
+ */
+export async function deliverSessionEndDebrief(debrief) {
+  if (!debrief) return false;
+  lastCompletedSessionForRepeat = {
+    intention: debrief.intention,
+    durationMinutes: debrief.targetDurationMinutes || debrief.actualDurationMinutes || 25
+  };
+
+  let deliveryMode = 'in_page';
+  try {
+    deliveryMode = await getNudgeDeliveryMode();
+  } catch {}
+
+  let inPageShown = false;
+  if (deliveryMode === 'in_page' || deliveryMode === 'both') {
+    try {
+      const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+      if (activeTab && activeTab.id && activeTab.url && !activeTab.url.startsWith('chrome://') && !activeTab.url.startsWith('chrome-extension://')) {
+        await chrome.scripting.executeScript({
+          target: { tabId: activeTab.id },
+          func: (summary) => {
+            document.getElementById('nudgethrough-floating-nudge')?.remove();
+            document.getElementById('nudgethrough-lifecycle-banner')?.remove();
+            document.getElementById('nudgethrough-debrief-overlay')?.remove();
+
+            const card = document.createElement('div');
+            card.id = 'nudgethrough-debrief-overlay';
+            card.innerHTML = `
+              <div style="
+                position: fixed;
+                top: 24px;
+                right: 24px;
+                z-index: 2147483647;
+                width: 390px;
+                max-width: 92vw;
+                background: rgba(13, 17, 23, 0.98);
+                backdrop-filter: blur(16px);
+                border: 1.5px solid rgba(16, 185, 129, 0.5);
+                border-radius: 16px;
+                box-shadow: 0 20px 60px rgba(0,0,0,0.88), 0 0 32px rgba(16, 185, 129, 0.22);
+                padding: 20px 22px;
+                color: #f0f6fc;
+                font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+                display: flex;
+                flex-direction: column;
+                gap: 14px;
+                animation: debriefSlide 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+              ">
+                <style>
+                  @keyframes debriefSlide {
+                    from { transform: translateY(-20px); opacity: 0; }
+                    to { transform: translateY(0); opacity: 1; }
+                  }
+                </style>
+                <div style="display: flex; align-items: center; justify-content: space-between;">
+                  <span style="
+                    background: rgba(16, 185, 129, 0.14);
+                    border: 1px solid rgba(16, 185, 129, 0.35);
+                    color: #34d399;
+                    font-size: 10px;
+                    font-weight: 800;
+                    text-transform: uppercase;
+                    letter-spacing: 0.7px;
+                    padding: 3px 9px;
+                    border-radius: 9999px;
+                  ">Session Complete</span>
+                  <span id="nudgethrough-debrief-score-pill" style="
+                    background: rgba(99, 102, 241, 0.18);
+                    border: 1px solid rgba(99, 102, 241, 0.4);
+                    color: #a5b4fc;
+                    font-size: 11px;
+                    font-weight: 700;
+                    padding: 3px 10px;
+                    border-radius: 9999px;
+                  "></span>
+                </div>
+
+                <div>
+                  <div id="nudgethrough-debrief-goal-el" style="font-size: 15px; font-weight: 700; color: #f8fafc; line-height: 1.35;"></div>
+                  <div id="nudgethrough-debrief-feedback-el" style="font-size: 12px; color: #94a3b8; margin-top: 5px; line-height: 1.45;"></div>
+                </div>
+
+                <div style="
+                  display: grid;
+                  grid-template-columns: repeat(3, 1fr);
+                  gap: 8px;
+                  background: rgba(255, 255, 255, 0.04);
+                  border: 1px solid rgba(255, 255, 255, 0.08);
+                  border-radius: 10px;
+                  padding: 10px 12px;
+                  text-align: center;
+                ">
+                  <div>
+                    <div id="nudgethrough-stat-duration" style="font-size: 14px; font-weight: 700; color: #f0f6fc;"></div>
+                    <div style="font-size: 10px; color: #8b949e; margin-top: 2px;">Duration</div>
+                  </div>
+                  <div>
+                    <div id="nudgethrough-stat-focused" style="font-size: 14px; font-weight: 700; color: #34d399;"></div>
+                    <div style="font-size: 10px; color: #8b949e; margin-top: 2px;">Focused</div>
+                  </div>
+                  <div>
+                    <div id="nudgethrough-stat-distracted" style="font-size: 14px; font-weight: 700; color: #f87171;"></div>
+                    <div style="font-size: 10px; color: #8b949e; margin-top: 2px;">Detours</div>
+                  </div>
+                </div>
+
+                <div style="display: flex; align-items: center; gap: 8px;">
+                  <button id="nudgethrough-debrief-repeat" style="
+                    flex: 1;
+                    background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
+                    border: none;
+                    border-radius: 8px;
+                    color: #ffffff;
+                    font-size: 12px;
+                    font-weight: 700;
+                    padding: 9px 14px;
+                    cursor: pointer;
+                    box-shadow: 0 2px 10px rgba(99,102,241,0.4);
+                  ">Repeat Block</button>
+                  <button id="nudgethrough-debrief-dismiss" style="
+                    background: rgba(255, 255, 255, 0.07);
+                    border: 1px solid rgba(255, 255, 255, 0.14);
+                    border-radius: 8px;
+                    color: #c9d1d9;
+                    font-size: 12px;
+                    font-weight: 600;
+                    padding: 9px 14px;
+                    cursor: pointer;
+                  ">Dismiss</button>
+                </div>
+              </div>
+            `;
+
+            // Strictly populate all dynamic values via textContent (XSS-safe)
+            card.querySelector('#nudgethrough-debrief-score-pill').textContent = `${summary.focusScore}% Flow`;
+            card.querySelector('#nudgethrough-debrief-goal-el').textContent = summary.intention;
+            card.querySelector('#nudgethrough-debrief-feedback-el').textContent = summary.debriefFeedback;
+            card.querySelector('#nudgethrough-stat-duration').textContent = `${summary.targetDurationMinutes}m`;
+            card.querySelector('#nudgethrough-stat-focused').textContent = `${summary.focusedMinutes}m`;
+            card.querySelector('#nudgethrough-stat-distracted').textContent = `${summary.distractedMinutes}m`;
+
+            document.body.appendChild(card);
+
+            document.getElementById('nudgethrough-debrief-repeat')?.addEventListener('click', () => {
+              chrome.runtime.sendMessage({
+                type: 'NUDGE_ACTION_REPEAT_SESSION',
+                intention: summary.intention,
+                durationMinutes: summary.targetDurationMinutes
+              });
+              card.remove();
+            });
+            document.getElementById('nudgethrough-debrief-dismiss')?.addEventListener('click', () => {
+              chrome.runtime.sendMessage({ type: 'CLEAR_LAST_DEBRIEF' });
+              card.remove();
+            });
+          },
+          args: [{
+            intention: debrief.intention || 'Focus Session',
+            focusScore: typeof debrief.focusScore === 'number' ? debrief.focusScore : 100,
+            targetDurationMinutes: debrief.targetDurationMinutes || debrief.actualDurationMinutes || 25,
+            focusedMinutes: debrief.focusedMinutes || 0,
+            distractedMinutes: debrief.distractedMinutes || 0,
+            debriefFeedback: debrief.debriefFeedback || 'Great focus session!'
+          }]
+        });
+        inPageShown = true;
+        console.log(`[NudgeThrough] 🏁 On-page Debrief Card delivered onto Tab ID: ${activeTab.id}`);
+      }
+    } catch (err) {
+      console.debug('[NudgeThrough] On-page debrief delivery notice:', err.message);
+    }
+  }
+
+  if (deliveryMode === 'desktop' || deliveryMode === 'both' || !inPageShown) {
+    await createDesktopNotification(`${DEBRIEF_NOTIF_PREFIX}${Date.now()}`, {
+      type: 'basic',
+      iconUrl: ICON_128_URL,
+      title: `Session Complete (${debrief.focusScore || 100}% Flow) • NudgeThrough`,
+      message: `"${debrief.intention}" finished! ${debrief.focusedMinutes || 0}m focused. ${debrief.debriefFeedback || ''}`,
+      priority: 2,
+      requireInteraction: true,
+      buttons: [{ title: 'Repeat Block' }]
+    });
+  }
+
+  return true;
+}
+
+/**
+ * Starts a focus session, arms heartbeat/end alarms, and notifies the user cleanly on screen.
+ */
+async function beginFocusSessionLifecycle(intention, durationMinutes) {
+  const session = await startFocusSession(intention, durationMinutes);
+  await startHeartbeatAlarm();
+  if (session && session.endTime) {
+    chrome.alarms.create(SESSION_END_ALARM_NAME, { when: session.endTime });
+  }
+  await deliverSessionStartBanner(session);
+  return session;
+}
+
+/**
+ * Concludes the active focus session atomically, flushes in-flight time, and displays the debrief popup.
+ */
+async function completeFocusSessionLifecycle(status = 'completed') {
+  const existing = await getActiveFocusSession();
+  if (!existing) {
+    await stopHeartbeatAlarm();
+    return null;
+  }
+
+  const inFlight = flushCurrentSession();
+  await persistCompletedStretch(inFlight);
+
+  const completed = await endFocusSession(status);
+  await stopHeartbeatAlarm();
+
+  if (completed && status === 'completed') {
+    await deliverSessionEndDebrief(completed);
+  }
+  return completed;
+}
+
+/**
  * Closes the distracting tab and refocuses the user's primary work tab (Milestone 24)
  * @param {string} notifId 
  */
@@ -869,6 +1221,17 @@ async function executeBackToWorkAndCloseDistraction(notifId) {
  * Handles clicks on Notification Action Buttons (Milestones 20 & 24)
  */
 chrome.notifications.onButtonClicked.addListener(async (notifId, buttonIndex) => {
+  if (notifId.startsWith(DEBRIEF_NOTIF_PREFIX)) {
+    await chrome.notifications.clear(notifId);
+    if (buttonIndex === 0 && lastCompletedSessionForRepeat) {
+      await beginFocusSessionLifecycle(
+        lastCompletedSessionForRepeat.intention,
+        lastCompletedSessionForRepeat.durationMinutes
+      );
+    }
+    return;
+  }
+
   if (!notifId.startsWith(NOTIF_ID_PREFIX)) return;
 
   // Button 0: "🚀 Back to Work & Close Tab"
@@ -940,9 +1303,8 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
     console.log(`[NudgeThrough] ⏰ Focus evaluation alarm triggered (${alarm.name}).`);
     await evaluateHeartbeat(false);
   } else if (alarm.name === SESSION_END_ALARM_NAME) {
-    console.log('[NudgeThrough] 🏁 Focus session goal time reached via alarm. Concluding session & archiving debrief.');
-    await endFocusSession('completed');
-    await stopHeartbeatAlarm();
+    console.log('[NudgeThrough] 🏁 Focus session goal time reached via alarm. Concluding session & showing debrief.');
+    await completeFocusSessionLifecycle('completed');
   }
 });
 
@@ -1238,14 +1600,24 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message.type === 'NUDGE_ACTION_REPEAT_SESSION') {
+    (async () => {
+      try {
+        await clearLastDebrief();
+        const session = await beginFocusSessionLifecycle(message.intention, message.durationMinutes);
+        sendResponse({ success: true, session });
+      } catch (err) {
+        console.error('[NudgeThrough] Error repeating focus session:', err);
+        sendResponse({ success: false, error: err.message });
+      }
+    })();
+    return true;
+  }
+
   if (message.type === 'START_FOCUS_SESSION') {
     (async () => {
       try {
-        const session = await startFocusSession(message.intention, message.durationMinutes);
-        await startHeartbeatAlarm();
-        if (session && session.endTime) {
-          chrome.alarms.create(SESSION_END_ALARM_NAME, { when: session.endTime });
-        }
+        const session = await beginFocusSessionLifecycle(message.intention, message.durationMinutes);
         sendResponse({ success: true, session });
       } catch (error) {
         console.error('[NudgeThrough] Error starting focus session:', error);
